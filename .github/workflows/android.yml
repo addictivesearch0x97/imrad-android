@@ -135,3 +135,70 @@ jobs:
           name: imrad-android-debug
           path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # publish-lib: leave a downloadable libimrad.so behind as a *git tag*.
+  #
+  # Build artifacts and release assets are downloaded from
+  # blob.core.windows.net / release-assets.githubusercontent.com, which some
+  # networks (including the sandbox this port is developed in) cannot reach.
+  # Plain git to github.com works everywhere, so the library is committed to an
+  # orphan tag:
+  #
+  #   git fetch origin tag libimrad-<short sha>
+  #   git show libimrad-<short sha>:libimrad.so > libimrad.so
+  # ---------------------------------------------------------------------------
+  publish-lib:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platform-tools" "platforms;android-36" "build-tools;35.0.0" \
+            "cmake;3.22.1" "ndk;27.3.13750724"
+
+      - name: Build libimrad.so
+        working-directory: android
+        run: |
+          set -o pipefail
+          ABI=arm64-v8a
+          ./build-lib-only.sh "$ABI" 2>&1 | tee ../lib.log
+          SO="app/build/imrad-libs/$ABI/libimrad.so"
+          ls -la "$SO"
+          sha256sum "$SO" | tee ../lib.sha256
+          readelf -lW "$SO" | grep LOAD
+          cp "$SO" ../libimrad.so
+
+      - name: Publish as a tag
+        run: |
+          SHORT=$(git rev-parse --short HEAD)
+          TAG="libimrad-${SHORT}"
+          git rev-parse HEAD > .lib-commit
+          cat lib.sha256
+          # A single orphan commit holding just the library and the commit it
+          # was built from keeps the tag tiny and fetchable with plain git.
+          git checkout -q --orphan pubtmp
+          git rm -rq --cached . || true
+          git read-tree --empty
+          git add -f libimrad.so .lib-commit
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "libimrad.so (arm64-v8a) built from $SHORT"
+          git tag -f "$TAG"
+          git push -f origin "refs/tags/$TAG"
+          echo "::notice title=fetch libimrad.so::git fetch origin tag $TAG && git show $TAG:libimrad.so > libimrad.so"
