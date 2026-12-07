@@ -1,25 +1,22 @@
 name: publish-lib
 
-# Publishes libimrad.so as a git tag instead of a build artifact.
+# Publishes the built libimrad.so as a git tag instead of as a build artifact.
 #
-# Why: artifacts and release assets are served from *.blob.core.windows.net /
-# release-assets.githubusercontent.com, which some networks (and the sandbox
-# this port is developed in) cannot reach. Plain git over HTTPS to github.com
-# works everywhere, so the library is committed to a tag and fetched with
+# Why: artifacts and release assets are downloaded from
+# *.blob.core.windows.net / release-assets.githubusercontent.com, which some
+# networks (and the sandbox this port is developed in) cannot reach. Plain git
+# over HTTPS to github.com works everywhere, so the library is committed to an
+# orphan tag and fetched with:
+#
 #   git fetch origin tag libimrad-<sha> && git show libimrad-<sha>:libimrad.so
 #
-# Produces one tag per build: libimrad-<short sha>(-<abi>).
+# Runs on the same push trigger as the android workflow, so every commit that
+# builds also leaves a downloadable .so behind.
+
 on:
+  push:
+    branches: [main, "arena/**"]
   workflow_dispatch:
-    inputs:
-      abi:
-        description: "ABI to build"
-        default: arm64-v8a
-        required: true
-      ref:
-        description: "Branch/commit to build (informational)"
-        default: ""
-        required: false
 
 permissions:
   contents: write
@@ -51,28 +48,30 @@ jobs:
         working-directory: android
         run: |
           set -o pipefail
-          ABI="${{ github.event.inputs.abi || 'arm64-v8a' }}"
+          ABI=arm64-v8a
           ./build-lib-only.sh "$ABI" 2>&1 | tee ../lib.log
-          ls -la "app/build/imrad-libs/$ABI/libimrad.so"
-          sha256sum "app/build/imrad-libs/$ABI/libimrad.so"
-          readelf -lW "app/build/imrad-libs/$ABI/libimrad.so" | grep LOAD
+          SO="app/build/imrad-libs/$ABI/libimrad.so"
+          ls -la "$SO"
+          sha256sum "$SO"
+          readelf -lW "$SO" | grep LOAD
+          cp "$SO" ../libimrad.so
 
       - name: Publish as a tag
         run: |
-          ABI="${{ github.event.inputs.abi || 'arm64-v8a' }}"
           SHORT=$(git rev-parse --short HEAD)
-          TAG="libimrad-${SHORT}-${ABI}"
-          mkdir -p pub/$TAG
-          cp "android/app/build/imrad-libs/$ABI/libimrad.so" "pub/$TAG/libimrad.so"
-          cp lib.log "pub/$TAG/build.log"
-          sha256sum "pub/$TAG/libimrad.so" | awk '{print $1}' > "pub/$TAG/libimrad.so.sha256"
-          git checkout --orphan "pubtmp-$TAG"
+          TAG="libimrad-${SHORT}"
+          echo "$SHORT" > .lib-sha
+          GIT=$(git rev-parse HEAD)
+          # A commit with exactly two files: the library and the commit it was
+          # built from. No history, so fetching the tag stays small.
+          git checkout -q --orphan pubtmp
           git rm -rq --cached . || true
-          # a bare tree with only the published files
-          rm -rf .git/index && git read-tree --empty
-          git add -f pub
-          git -c user.name="github-actions" -c user.email="actions@github.com" \
-            commit -q -m "libimrad.so ($ABI) for ${SHORT}"
+          git read-tree --empty
+          printf '%s\n' "$GIT" > .lib-commit
+          git add -f libimrad.so .lib-commit
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "libimrad.so (arm64-v8a) built from $SHORT"
           git tag -f "$TAG"
           git push -f origin "refs/tags/$TAG"
-          echo "::notice title=fetch::$TAG"
+          echo "::notice title=fetch::git fetch origin tag $TAG && git show $TAG:libimrad.so > libimrad.so"
