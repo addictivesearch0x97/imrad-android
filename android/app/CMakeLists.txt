@@ -136,5 +136,6 @@ if(CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a" OR CMAKE_ANDROID_ARCH_ABI STREQUA
     )
 endif()
 
-# Always build a symbol table so crashes can be symbolized from the APK.
+# Every shared object gets a build id so a crash report can be matched against
+# the exact binary that produced it.
 target_link_options(imrad PRIVATE "-Wl,--build-id=sha1")

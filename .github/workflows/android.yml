@@ -111,6 +111,24 @@ jobs:
             gradle-sha256.txt
           if-no-files-found: warn
 
+      # Unstripped libraries for symbolizing crash reports; see
+      # android/symbolize-crash.sh.
+      - name: Collect symbol files
+        if: success()
+        run: |
+          mkdir -p symbols
+          find android/app/build -name "libimrad.so" -path "*arm64-v8a*" \
+            ! -path "*merged_native_libs*" ! -path "*/stripped/*" \
+            -exec cp {} symbols/ \; || true
+          ls -la symbols
+
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: imrad-symbols
+          path: symbols/
+          if-no-files-found: warn
+
       - uses: actions/upload-artifact@v4
         if: success()
         with:

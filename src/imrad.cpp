@@ -1033,28 +1033,59 @@ void LoadStyle()
 
     io.Fonts->Clear();
     ImGui::GetStyle().FontSizeBase = uiFontSize;
-    io.Fonts->AddFontFromFileTTF((stylePath + uiFontName).c_str(), uiFontSize);
+
+    // Fonts are loaded from the unpacked style folder. On Android the folder can
+    // be missing pieces (interrupted first start, a style removed on an
+    // update); a missing font must not take the whole editor down, so every
+    // load goes through a wrapper that falls back to ImGui's built-in font and
+    // reports the problem once.
+    auto loadFont = [&](const std::string& file, float size, const ImFontConfig* cfg) -> ImFont*
+    {
+        ImFont* font = io.Fonts->AddFontFromFileTTF((stylePath + file).c_str(), size, cfg);
+        if (!font)
+        {
+            static bool reported = false;
+            if (!reported)
+            {
+                reported = true;
+                showError = "Cannot load font '" + stylePath + file + "'";
+            }
+            // Merge-mode loads cannot fall back to the default font (it would be
+            // merged twice); returning nullptr is fine for those call sites,
+            // which only need the primary font to exist.
+            if (!cfg || !cfg->MergeMode)
+                font = io.Fonts->AddFontDefault(cfg);
+        }
+        return font;
+    };
+
+    loadFont(uiFontName, uiFontSize, nullptr);
     ImFontConfig cfg;
     cfg.MergeMode = true;
     //icons_config.PixelSnapH = true;
     const float faSize = uiFontSize * 18.f / 20.f;
-    io.Fonts->AddFontFromFileTTF((stylePath + FONT_ICON_FILE_NAME_FAR).c_str(), faSize, &cfg);
-    io.Fonts->AddFontFromFileTTF((stylePath + FONT_ICON_FILE_NAME_FAS).c_str(), faSize, &cfg);
+    loadFont(FONT_ICON_FILE_NAME_FAR, faSize, &cfg);
+    loadFont(FONT_ICON_FILE_NAME_FAS, faSize, &cfg);
     cfg.MergeMode = false;
 
     strcpy(cfg.Name, "imrad.pg");
-    ctx.pgFont = io.Fonts->AddFontFromFileTTF((stylePath + pgFontName).c_str(), pgFontSize, &cfg);
+    ctx.pgFont = loadFont(pgFontName, pgFontSize, &cfg);
     cfg.MergeMode = true;
-    io.Fonts->AddFontFromFileTTF((stylePath + FONT_ICON_FILE_NAME_FAR).c_str(), pgFontSize * 16.f / 20, &cfg);
-    io.Fonts->AddFontFromFileTTF((stylePath + FONT_ICON_FILE_NAME_FAS).c_str(), pgFontSize * 16.f / 20, &cfg);
+    loadFont(FONT_ICON_FILE_NAME_FAR, pgFontSize * 16.f / 20, &cfg);
+    loadFont(FONT_ICON_FILE_NAME_FAS, pgFontSize * 16.f / 20, &cfg);
     cfg.MergeMode = false;
     strcpy(cfg.Name, "imrad.pgb");
-    ctx.pgbFont = io.Fonts->AddFontFromFileTTF((stylePath + pgbFontName).c_str(), pgFontSize, &cfg);
+    ctx.pgbFont = loadFont(pgbFontName, pgFontSize, &cfg);
     strcpy(cfg.Name, "imrad.explorer");
-    io.Fonts->AddFontFromFileTTF((stylePath + "Roboto-Regular.ttf").c_str(), uiFontSize, &cfg);
+    loadFont("Roboto-Regular.ttf", uiFontSize, &cfg);
     cfg.MergeMode = true;
-    io.Fonts->AddFontFromFileTTF((stylePath + FONT_ICON_FILE_NAME_FAS).c_str(), faSize, &cfg);
+    loadFont(FONT_ICON_FILE_NAME_FAS, faSize, &cfg);
     cfg.MergeMode = false;
+    // The editor dereferences these below; make sure they always exist.
+    if (!io.Fonts->Fonts.empty() && !ctx.pgFont)
+        ctx.pgFont = io.Fonts->Fonts[0];
+    if (!io.Fonts->Fonts.empty() && !ctx.pgbFont)
+        ctx.pgbFont = io.Fonts->Fonts[0];
 
     //set active designer style
     ctx.defaultStyleFont = nullptr;
@@ -1072,7 +1103,7 @@ void LoadStyle()
         if (cfg.styleName == "Classic")
         {
             ImGui::StyleColorsClassic(&ctx.style);
-            ctx.defaultStyleFont = io.Fonts->AddFontFromFileTTF((stylePath + designFontName).c_str(), designFontSize);
+            ctx.defaultStyleFont = loadFont(designFontName, designFontSize, nullptr);
             ctx.defaultStyleFont->FallbackChar = '#';
             ctx.fontNames = { "" };
             ctx.colors = GetCtxColors(cfg.styleName);
@@ -1080,7 +1111,7 @@ void LoadStyle()
         else if (cfg.styleName == "Light")
         {
             ImGui::StyleColorsLight(&ctx.style);
-            ctx.defaultStyleFont = io.Fonts->AddFontFromFileTTF((stylePath + designFontName).c_str(), designFontSize);
+            ctx.defaultStyleFont = loadFont(designFontName, designFontSize, nullptr);
             ctx.defaultStyleFont->FallbackChar = '#';
             ctx.fontNames = { "" };
             ctx.colors = GetCtxColors(cfg.styleName);
@@ -1088,7 +1119,7 @@ void LoadStyle()
         else if (cfg.styleName == "Dark")
         {
             ImGui::StyleColorsDark(&ctx.style);
-            ctx.defaultStyleFont = io.Fonts->AddFontFromFileTTF((stylePath + designFontName).c_str(), designFontSize);
+            ctx.defaultStyleFont = loadFont(designFontName, designFontSize, nullptr);
             ctx.defaultStyleFont->FallbackChar = '#';
             ctx.fontNames = { "" };
             ctx.colors = GetCtxColors(cfg.styleName);

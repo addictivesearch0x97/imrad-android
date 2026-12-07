@@ -56,6 +56,14 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Keep the unstripped shared objects for crash symbolization. They
+            // are not packaged into the APK; use android/symbolize-crash.sh
+            // together with the offsets from the tombstone.
+            ndk {
+                debugSymbolLevel "full"
+            }
+        }
         release {
             minifyEnabled false
             // The editor is a tool, not a store app: keep debugging symbols
@@ -74,6 +82,7 @@ android {
             useLegacyPackaging = false
         }
     }
+
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
