@@ -182,7 +182,14 @@ jobs:
           ls -la "$SO"
           sha256sum "$SO" | tee ../lib.sha256
           readelf -lW "$SO" | grep LOAD
-          cp "$SO" ../libimrad.so
+          # The APK ships the *stripped* library; also keep the unstripped one
+          # for symbolizing crash reports. Both go into the published tag.
+          STRIP="$ANDROID_HOME/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          cp "$SO" ../libimrad-unstripped.so
+          "$STRIP" --strip-unneeded -o ../libimrad.so "$SO"
+          ls -la ../libimrad.so ../libimrad-unstripped.so
+          sha256sum ../libimrad.so ../libimrad-unstripped.so
+          readelf -lW ../libimrad.so | grep LOAD
 
       - name: Publish as a tag
         run: |
@@ -195,7 +202,7 @@ jobs:
           git checkout -q --orphan pubtmp
           git rm -rq --cached . || true
           git read-tree --empty
-          git add -f libimrad.so .lib-commit
+          git add -f libimrad.so libimrad-unstripped.so lib.sha256 .lib-commit
           git -c user.name="github-actions[bot]" \
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
               commit -q -m "libimrad.so (arm64-v8a) built from $SHORT"

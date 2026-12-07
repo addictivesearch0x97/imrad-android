@@ -49,6 +49,11 @@ for abi in $(echo "$ABIS" | tr ',' ' '); do
 done
 
 echo
+echo "note: this is the unstripped library (it keeps its symbol table so a"
+echo "      tombstone can be symbolized). For the copy that goes into an APK:"
+echo "      \$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip \\"
+echo "          --strip-unneeded libimrad.so"
+echo
 echo "done. Verify the page alignment (must be 0x4000 = 16 KB):"
 for abi in $(echo "$ABIS" | tr ',' ' '); do
     echo "  readelf -lW $OUT/$abi/libimrad.so | grep LOAD"
