@@ -167,7 +167,39 @@ Expect that build to fail on 16 KB alignment packaging and on the Gradle/NDK
 compatibility check. Use it only to validate that the sources still compile
 against an old libc++.
 
-## 6. What does not work (yet)
+## 6. Crash reports
+
+The debug build keeps unstripped libraries and the CI uploads them as the
+`imrad-symbols` artifact. A tombstone shows the crash inside `libimrad.so` with
+only offsets, e.g.
+
+```
+#04 pc 00000000002e1a30 ... libimrad.so (offset 0x4000) (android_main+140)
+```
+
+To turn an offset into a function name:
+
+```bash
+cd android
+./symbolize-crash.sh 0x2e1a30            # uses the build tree
+./symbolize-crash.sh path/to/libimrad.so 2e1a30
+```
+
+### A crash that was caused by frame ordering
+
+`EditorFrame()` used to call `LoadStyle()`. That function clears and rebuilds
+the ImGui font atlas (`io.Fonts->Clear()` + `AddFontFromFileTTF`), which is only
+legal while no frame is active. ImGui asserts with
+
+```
+ImFontAtlas::ClearFonts(): Assertion `!Locked && "Cannot modify a locked ImFontAtlas!"'
+```
+
+and the device build (assertions compiled out) crashed in the atlas code during
+the first drawn frame. Both front ends now call `EditorLoadStyle()` between
+frames, which is the order the desktop loop always used.
+
+## 7. What does not work (yet)
 
 These are deliberately disabled because the corresponding dependency is not
 part of the Android build:
@@ -180,7 +212,7 @@ part of the Android build:
 * Automatic reload when a style INI changes on disk (no file watcher); styles
   are reloaded on start-up only.
 
-## 7. Testing checklist
+## 8. Testing checklist
 
 The APK builds and passes the alignment/asset checks in CI, but **nothing has
 run on a device yet**. When the first APK is available, verify:
