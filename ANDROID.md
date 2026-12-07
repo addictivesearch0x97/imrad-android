@@ -132,6 +132,73 @@ declared in `android/app/build.gradle`.
 `.github/workflows/android.yml` builds the debug APK on every push, checks the
 16 KB alignment of the shared library and uploads the APK as an artifact.
 
+The same workflow has a second job, `publish-lib`, which builds *only*
+`libimrad.so` (`android/build-lib-only.sh`) and publishes it as a **git tag**:
+
+```bash
+git fetch origin tag libimrad-<short sha>
+git show libimrad-<short sha>:libimrad.so            > libimrad.so   # stripped, goes into the APK
+git show libimrad-<short sha>:libimrad-unstripped.so > imrad-full.so # for symbolizing
+```
+
+Artifacts and release assets are served from `blob.core.windows.net` /
+`release-assets.githubusercontent.com`, which some networks cannot reach; plain
+git to github.com works everywhere, hence the tag.
+
+### Prebuilt library (no toolchain needed)
+
+`prebuilt/arm64-v8a/` in the repository holds a ready `libimrad.so` built from
+the commit recorded in that directory:
+
+| File | Size | sha256 |
+| --- | --- | --- |
+| `prebuilt/arm64-v8a/libimrad.so` (stripped, for the APK) | 7.8 MB | `e61e9bd6499089c10a885d31f31086a1fddb9afa08d455eedcf5b2cdb18d75fd` |
+
+The unstripped 32.6 MB library (needed by `android/symbolize-crash.sh`) is not
+committed; it lives in the tag of the same build:
+`git show libimrad-0cd396a:libimrad-unstripped.so`.
+
+ELF64 AArch64, `LOAD` align `0x4000`, NEEDED: `libandroid liblog libEGL
+libGLESv3 libm libdl libc`, exports `ANativeActivity_onCreate` and
+`android_main`.
+
+### Putting the prebuilt library into an installed APK
+
+You cannot just rename a `.so` inside a signed APK: the zip entry must stay
+uncompressed and 16 KB-aligned (`zipalign -P 16`), and any edit invalidates the
+signature. The library therefore has to go through a re-assembly + re-sign:
+
+```bash
+# 1. take the APK that is already installed
+adb shell pm path com.example.imrad          # -> /data/app/.../base.apk
+adb pull /data/app/.../base.apk imrad-old.apk
+
+# 2. replace the library and keep it uncompressed
+mkdir -p repack/lib/arm64-v8a
+cp prebuilt/arm64-v8a/libimrad.so repack/lib/arm64-v8a/libimrad.so
+cd repack && unzip -o ../imrad-old.apk && rm lib/arm64-v8a/libimrad.so
+cp ../prebuilt/arm64-v8a/libimrad.so lib/arm64-v8a/
+zip -0 -r ../imrad-new-unsigned.apk . -x 'META-INF/*'
+
+# 3. align (16 KB) and sign with the *same* key you used before
+$ANDROID_HOME/build-tools/35.0.0/zipalign -f -P 16 4 \
+    ../imrad-new-unsigned.apk ../imrad-new-aligned.apk
+apksigner sign --ks my.keystore --out ../imrad-new.apk ../imrad-new-aligned.apk
+adb install -r ../imrad-new.apk
+```
+
+`zip -0` keeps the entry stored, `zipalign -P 16` gives it a 16 KB page
+alignment, and `apksigner` restores the signature. Keep the key: an APK signed
+with a different key cannot be installed over the old one (`INSTALL_FAILED_
+UPDATE_INCOMPATIBLE`); uninstall first in that case.
+
+If you have the toolchain, rebuild the whole APK instead — that is always
+safer than a repack:
+
+```bash
+cd android && ./gradlew :app:assembleDebug
+```
+
 The current build on this branch (AGP 8.13.0, Gradle 8.14.3, NDK 27.3, JDK 17)
 produces:
 

@@ -1,0 +1,32 @@
+libimrad.so for arm64-v8a
+=========================
+
+Built by .github/workflows/android.yml (job "publish-lib") on GitHub's
+ubuntu-latest runner from commit:
+
+    0cd396a1e4feede895d29c4d3bd7f311b5f46e70
+
+Toolchain: AGP 8.13.0, Gradle 8.14.3, NDK 27.3.13750724, CMake 3.22.1, JDK 17,
+minSdk 26, targetSdk 36, -DIMRAD_ANDROID=ON.
+
+Files:
+  libimrad.so   stripped with llvm-strip --strip-unneeded; this is the copy
+                that belongs in the APK
+  SHA256SUMS    checksum
+
+The unstripped library (32 MB, full symbol table, for symbolize-crash.sh) is
+not checked in - fetch it from the tag:
+
+  git fetch origin tag libimrad-0cd396a
+  git show libimrad-0cd396a:libimrad-unstripped.so > libimrad-full.so
+
+ELF facts (verify with: readelf -lW libimrad.so | grep LOAD):
+  Class      ELF64
+  Machine    AArch64
+  Type       DYN (shared object)
+  LOAD align 0x4000 (16 KB page size)
+  NEEDED     libandroid.so liblog.so libEGL.so libGLESv3.so libm.so libdl.so libc.so
+  Exports    ANativeActivity_onCreate, android_main
+
+Reproduce with: cd android && ./build-lib-only.sh arm64-v8a
+Fetch a fresh one:  git fetch origin tag libimrad-<sha> && git show <tag>:libimrad.so
