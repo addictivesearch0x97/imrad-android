@@ -1,0 +1,78 @@
+name: publish-lib
+
+# Publishes libimrad.so as a git tag instead of a build artifact.
+#
+# Why: artifacts and release assets are served from *.blob.core.windows.net /
+# release-assets.githubusercontent.com, which some networks (and the sandbox
+# this port is developed in) cannot reach. Plain git over HTTPS to github.com
+# works everywhere, so the library is committed to a tag and fetched with
+#   git fetch origin tag libimrad-<sha> && git show libimrad-<sha>:libimrad.so
+#
+# Produces one tag per build: libimrad-<short sha>(-<abi>).
+on:
+  workflow_dispatch:
+    inputs:
+      abi:
+        description: "ABI to build"
+        default: arm64-v8a
+        required: true
+      ref:
+        description: "Branch/commit to build (informational)"
+        default: ""
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  lib:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platform-tools" "platforms;android-36" "build-tools;35.0.0" \
+            "cmake;3.22.1" "ndk;27.3.13750724"
+
+      - name: Build libimrad.so
+        working-directory: android
+        run: |
+          set -o pipefail
+          ABI="${{ github.event.inputs.abi || 'arm64-v8a' }}"
+          ./build-lib-only.sh "$ABI" 2>&1 | tee ../lib.log
+          ls -la "app/build/imrad-libs/$ABI/libimrad.so"
+          sha256sum "app/build/imrad-libs/$ABI/libimrad.so"
+          readelf -lW "app/build/imrad-libs/$ABI/libimrad.so" | grep LOAD
+
+      - name: Publish as a tag
+        run: |
+          ABI="${{ github.event.inputs.abi || 'arm64-v8a' }}"
+          SHORT=$(git rev-parse --short HEAD)
+          TAG="libimrad-${SHORT}-${ABI}"
+          mkdir -p pub/$TAG
+          cp "android/app/build/imrad-libs/$ABI/libimrad.so" "pub/$TAG/libimrad.so"
+          cp lib.log "pub/$TAG/build.log"
+          sha256sum "pub/$TAG/libimrad.so" | awk '{print $1}' > "pub/$TAG/libimrad.so.sha256"
+          git checkout --orphan "pubtmp-$TAG"
+          git rm -rq --cached . || true
+          # a bare tree with only the published files
+          rm -rf .git/index && git read-tree --empty
+          git add -f pub
+          git -c user.name="github-actions" -c user.email="actions@github.com" \
+            commit -q -m "libimrad.so ($ABI) for ${SHORT}"
+          git tag -f "$TAG"
+          git push -f origin "refs/tags/$TAG"
+          echo "::notice title=fetch::$TAG"
