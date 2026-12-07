@@ -345,6 +345,11 @@ static void MainLoopStep()
             PerformHapticFeedback(0);
     }
 
+    // Font loading happens between frames: it rebuilds the ImGui font atlas,
+    // which is illegal while a frame is active (that used to crash in the
+    // first frame; the desktop loop has always done it this way).
+    EditorLoadStyle();
+
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplAndroid_NewFrame();
     ImGui::NewFrame();

@@ -13,6 +13,13 @@
 
 void InitEditorCore();
 
+/// Loads/reloads the editor style, fonts included.
+///
+/// MUST be called between frames (after ImGui::EndFrame()/Render() and before
+/// the next ImGui::NewFrame()). It clears and rebuilds the font atlas, which is
+/// only legal while no frame is active.
+void EditorLoadStyle();
+
 /// Draws one editor frame. Call between ImGui::NewFrame() and ImGui::Render().
 void EditorFrame(bool focused);
 

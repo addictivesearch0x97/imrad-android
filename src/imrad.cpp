@@ -2916,13 +2916,16 @@ void InitEditorCore()
 // frame. Must be called between ImGui::NewFrame() and ImGui::Render().
 // `focused` tells the editor whether its window is in the foreground so it can
 // reload files changed on disk when it regains focus.
+// Style/font reload, called by the front ends between frames. It must not run
+// inside a frame: LoadStyle() clears and rebuilds the font atlas.
+void EditorLoadStyle()
+{
+    LoadStyle();
+}
+
 void EditorFrame(bool focused)
 {
     static bool lastVisible = true;
-
-    //font loading must be called before NewFrame
-    //at the same time font sizes are loaded from INI in NewFrame
-    LoadStyle();
 
     ImRad::GetUserData().NewFrame();
 
@@ -3071,6 +3074,10 @@ int main(int argc, const char* argv[])
         // - When io.WantCaptureKeyboard is true, do not dispatch keyboard input data to your main application, or clear/overwrite your copy of the keyboard data.
         // Generally you may always pass all inputs to dear imgui, and hide them from your application based on those two flags.
         glfwPollEvents();
+
+        //font loading must be called before NewFrame
+        //at the same time font sizes are loaded from INI in NewFrame
+        EditorLoadStyle();
 
         // Start the Dear ImGui frame
         ImGui_ImplOpenGL3_NewFrame();
