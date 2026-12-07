@@ -37,7 +37,10 @@ android {
 
         ndk {
             // 16 KB page alignment applies to the 64-bit ABIs only.
-            abiFilters "arm64-v8a", "x86_64"
+            // -PimradAbi=... narrows this down, e.g. for building just the
+            // library of a phone (see android/build-lib-only.sh).
+            def abi = project.findProperty("imradAbi")
+            abiFilters((abi ? abi.split(",") : ["arm64-v8a", "x86_64"]) as String[])
         }
 
         externalNativeBuild {
