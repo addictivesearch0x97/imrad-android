@@ -64,7 +64,8 @@ jobs:
           unzip -o -q "$APK" -d apk-facts
           for so in apk-facts/lib/*/*.so; do
             ALIGN=$(readelf -lW "$so" | awk '/LOAD/{print $NF}' | sort -u | tr '\n' ',')
-            echo "::notice title=$so LOAD align::$ALIGN"
+            BID=$(readelf -n "$so" | awk '/Build ID/{print $3}')
+            echo "::notice title=$so::LOAD align=$ALIGN BuildId=$BID"
           done
           echo "::notice title=assets::$(unzip -l "$APK" | grep -c 'assets/style/\|assets/template/') files"
           # The editor cannot start without these; fail loudly if staging broke.

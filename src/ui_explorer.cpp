@@ -69,7 +69,7 @@ void ReloadExplorer(const CppGen& codeGen)
     std::ostringstream os;
     auto fsnow = fs::file_time_type::clock::now();
     auto snow = std::chrono::system_clock::now();
-    os.imbue(std::locale(""));
+    os.imbue(std::locale::classic());
     std::error_code ec;
     for (fs::directory_iterator it(path, ec); it != fs::directory_iterator(); ++it)
     {

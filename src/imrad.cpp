@@ -286,17 +286,20 @@ void ActivateTab(int i)
         lastStyle = fileTabs[activeTab].styleName;*/
     if (i >= fileTabs.size())
         i = (int)fileTabs.size() - 1;
-    if (i < 0) {
-        activeTab = -1;
-        ctx.selected.clear();
-        ctx.codeGen = nullptr;
-        return;
-    }
+        if (i < 0) {
+            activeTab = -1;
+            ctx.selected.clear();
+            ctx.root = nullptr;
+            ctx.codeGen = nullptr;
+            return;
+        }
     activeTab = i;
     auto& tab = fileTabs[i];
     auto& cfg = tab.configs[tab.activeConfig];
     ctx.selected = { cfg.rootNode.get() };
+    ctx.root = cfg.rootNode.get();
     ctx.codeGen = &tab.codeGen;
+    ctx.designPan = { 0, 0 };
     ReloadFile();
     //if (cfg.styleName != styleName)
     reloadStyle = true;
@@ -842,8 +845,11 @@ void NewWidget(const std::string& name)
         activeButton = "";
         ctx.selected.clear();
         ctx.mode = UIContext::NormalSelection;
+        return;
     }
-    else if (name == "MenuBar")
+    if (activeTab < 0 || !ctx.root)
+        return;
+    if (name == "MenuBar")
     {
         if (ctx.root->children.empty() ||
             !dynamic_cast<MenuBar*>(ctx.root->children[0].get()))
@@ -2139,7 +2145,8 @@ void ExplorerUI()
     if (mobileLayout)
         return;
 
-    ExplorerUI(*ctx.codeGen, [](const std::string& fpath) {
+    static CppGen dummyCodeGen;
+    ExplorerUI(ctx.codeGen ? *ctx.codeGen : dummyCodeGen, [](const std::string& fpath) {
         DoOpenFile(fpath);
     });
 }
@@ -2804,7 +2811,8 @@ void MobilePanelsUI()
             }
             else
             {
-                ExplorerUI(*ctx.codeGen, [](const std::string& fpath) {
+                static CppGen dummyCodeGen;
+                ExplorerUI(ctx.codeGen ? *ctx.codeGen : dummyCodeGen, [](const std::string& fpath) {
                     DoOpenFile(fpath);
                     mobilePanel = MobilePanel_Canvas;
                 }, true);
