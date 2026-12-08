@@ -83,14 +83,15 @@ void ClassWizard::FindUsed(UINode* node, std::vector<std::string>& used)
 
 void ClassWizard::Draw()
 {
-    const float BWIDTH = 150;
     bool doRenameField = false;
     /// @begin TopWindow
     const float dp = ImRad::GetUserData().dpiScale;
+    const float BWIDTH = 135.f * dp;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 10*dp, 10*dp });
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, { 8*dp, 5*dp });
     ImGuiViewport* vp = ImGui::GetMainViewport();
     ImVec2 maxSz = { vp->WorkSize.x - 12*dp, vp->WorkSize.y - 12*dp };
+    const bool narrow = maxSz.x < 520.f * dp;
     ImGui::SetNextWindowPos(vp->GetWorkCenter(), ImGuiCond_Appearing, { 0.5f, 0.5f });
     ImGui::SetNextWindowSize({ std::min(720*dp, maxSz.x), std::min(540*dp, maxSz.y) }, ImGuiCond_Appearing);
     ImGui::SetNextWindowSizeConstraints({ std::min(280*dp, maxSz.x), std::min(240*dp, maxSz.y) }, maxSz);
@@ -110,7 +111,7 @@ void ClassWizard::Draw()
         /// @end Text
 
         /// @begin ComboBox
-        ImGui::SetNextItemWidth(200);
+        ImGui::SetNextItemWidth(narrow ? -1.f : 200.f * dp);
         if (ImGui::BeginCombo("##className", stypes[stypeIdx].c_str()))
         {
             for (size_t i = 0; i < stypes.size(); ++i)
@@ -125,7 +126,8 @@ void ClassWizard::Draw()
         /// @end ComboBox
 
         /// @begin Button
-        ImGui::SameLine();
+        if (!narrow)
+            ImGui::SameLine();
         if (ImGui::Button(" Rename... "))
         {
             newFieldPopup.codeGen = codeGen;
@@ -157,20 +159,25 @@ void ClassWizard::Draw()
         /// @begin Child
         ImGui::Spacing();
         ImGui::Spacing();
-        ImGui::BeginChild("child2551", { 0, -45 }, ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened, 0);
-        float autoSizeW = (ImGui::GetContentRegionAvail().x - 150) / 1;
-        ImGui::Columns(2, "", false);
-        ImGui::SetColumnWidth(0, autoSizeW);
-        ImGui::SetColumnWidth(1, BWIDTH + ImGui::GetStyle().ItemSpacing.x);
+        float okFooterH = ImGui::GetFrameHeightWithSpacing() + 8.f * dp;
+        ImGui::BeginChild("child2551", { 0, -okFooterH }, ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened, 0);
+        if (!narrow)
+        {
+            float autoSizeW = ImGui::GetContentRegionAvail().x - BWIDTH - ImGui::GetStyle().ItemSpacing.x;
+            ImGui::Columns(2, "", false);
+            ImGui::SetColumnWidth(0, autoSizeW);
+            ImGui::SetColumnWidth(1, BWIDTH + ImGui::GetStyle().ItemSpacing.x);
+        }
 
         /// @begin Text
         ImGui::Text("Fields");
         /// @end Text
 
         /// @begin Table
-        if (ImGui::BeginTable("table", 4, ImGuiTableFlags_BordersInner | ImGuiTableFlags_BordersOuter | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_Resizable /*| ImGuiTableFlags_RowBg*/, { 0, -1 }))
+        float tableH = narrow ? -(ImGui::GetFrameHeightWithSpacing() * 2.3f) : -1.f;
+        if (ImGui::BeginTable("table", 4, ImGuiTableFlags_BordersInner | ImGuiTableFlags_BordersOuter | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_Resizable /*| ImGuiTableFlags_RowBg*/, { 0, tableH }))
         {
-            ImGui::TableSetupColumn("Section", ImGuiTableColumnFlags_WidthFixed, 20);
+            ImGui::TableSetupColumn("Section", ImGuiTableColumnFlags_WidthFixed, 22 * dp);
             ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 1);
             ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthStretch, 1);
             ImGui::TableSetupColumn("Init", ImGuiTableColumnFlags_WidthStretch, 1);
@@ -237,8 +244,12 @@ void ClassWizard::Draw()
         /// @end Table
 
         /// @begin Button
-        ImGui::NextColumn();
-        if (ImGui::Button("Add Field...", { BWIDTH, 0 }))
+        float btnW = narrow ? (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f : BWIDTH;
+        if (!narrow)
+            ImGui::NextColumn();
+        else
+            ImGui::Spacing();
+        if (ImGui::Button("Add Field...", { btnW, 0 }))
         {
             newFieldPopup.codeGen = codeGen;
             newFieldPopup.mode = NewFieldPopup::NewField;
@@ -252,9 +263,12 @@ void ClassWizard::Draw()
         /// @end Button
 
         /// @begin Button
-        ImRad::Spacing(4);
+        if (narrow)
+            ImGui::SameLine();
+        else
+            ImRad::Spacing(4);
         ImGui::BeginDisabled(selRow < 0 || selRow >= (int)fields.size());
-        if (ImGui::Button("Rename Field...", { BWIDTH, 0 }) ||
+        if (ImGui::Button("Rename Field...", { btnW, 0 }) ||
             (!ImRad::IsCurrentItemDisabled() && doRenameField))
         {
             newFieldPopup.codeGen = codeGen;
@@ -272,9 +286,10 @@ void ClassWizard::Draw()
         /// @end Button
 
         /// @begin Button
-        ImRad::Spacing(4);
+        if (!narrow)
+            ImRad::Spacing(4);
         ImGui::BeginDisabled(selRow < 0 || selRow >= (int)fields.size());
-        if (ImGui::Button("Remove Field", { BWIDTH, 0 }))
+        if (ImGui::Button("Remove Field", { btnW, 0 }))
         {
             std::string name = fields[selRow].name;
             if (!stypeIdx && stx::count(used, name))
@@ -302,9 +317,12 @@ void ClassWizard::Draw()
         /// @end Button
 
         /// @begin Button
-        ImRad::Spacing(2);
+        if (narrow)
+            ImGui::SameLine();
+        else
+            ImRad::Spacing(2);
         ImGui::BeginDisabled(stypeIdx);
-        if (ImGui::Button("Remove Unused", { BWIDTH, 0 }))
+        if (ImGui::Button("Remove Unused", { btnW, 0 }))
         {
             messageBox.title = "Remove variables";
             messageBox.icon = MessageBox::Info;
@@ -330,13 +348,14 @@ void ClassWizard::Draw()
         /// @end Child
 
         /// @begin Dummy
-        ImRad::Spacing(2);
-        ImGui::Dummy({ ImGui::GetContentRegionAvail().x - 110, 0 });
+        float okW = std::min(110.f * dp, ImGui::GetContentRegionAvail().x);
+        ImRad::Spacing(1);
+        ImGui::Dummy({ std::max(0.f, ImGui::GetContentRegionAvail().x - okW), 0 });
         /// @end Dummy
 
         /// @begin Button
         ImGui::SameLine(0, 0);
-        if (ImGui::Button("OK", { 110, 30 }) || ImGui::Shortcut(ImGuiKey_Escape))
+        if (ImGui::Button("OK", { okW, 0 }) || ImGui::Shortcut(ImGuiKey_Escape))
         {
             ClosePopup();
         }

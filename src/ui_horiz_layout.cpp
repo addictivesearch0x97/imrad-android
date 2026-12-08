@@ -29,10 +29,13 @@ void HorizLayout::Draw()
     /// @unit dp
     /// @begin TopWindow
     const float dp = ImRad::GetUserData().dpiScale;
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImVec2 maxSz = { vp->WorkSize.x - 16*dp, vp->WorkSize.y - 16*dp };
     ID = ImGui::GetID("###HorizLayout");
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 8*dp, 8*dp });
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, { 4*dp, 7*dp });
-    ImGui::SetNextWindowSize({ 0, 0 }); //{ 640*dp, 480*dp }
+    ImGui::SetNextWindowPos(vp->GetWorkCenter(), ImGuiCond_Appearing, { 0.5f, 0.5f });
+    ImGui::SetNextWindowSizeConstraints({ 0, 0 }, maxSz);
     bool tmpOpen = true;
     if (ImGui::BeginPopupModal("Table Layout Helper###HorizLayout", &tmpOpen, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse))
     {

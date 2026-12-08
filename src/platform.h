@@ -48,6 +48,17 @@ void InitStylesWatcher(std::function<void()>);
 /// Open a URL or file with the system handler.
 bool OpenInShell(const std::string& path);
 
+#ifdef ANDROID
+/// Open an editable or read-only text buffer/file inside the built-in mobile code viewer.
+void OpenBuiltInTextViewer(const std::string& title, const std::string& filePath,
+                           const std::string& initialContent = "",
+                           bool editable = false,
+                           std::function<void()> onSaved = nullptr);
+/// Access Android system clipboard.
+std::string GetAndroidClipboardText();
+void SetAndroidClipboardText(const std::string& text);
+#endif
+
 /// Called from the main loop every frame on Android only; used to apply
 /// changes coming from the Java activity (rotation, insets, back button).
 void PlatformFrame();

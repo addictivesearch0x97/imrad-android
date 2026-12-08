@@ -9,6 +9,7 @@
 #include "ui_combo_dlg.h"
 #include "ui_input_name.h"
 #include "ui_select_resource.h"
+#include "ui_file_browser.h"
 #include "platform.h"
 #include <misc/cpp/imgui_stdlib.h>
 #ifndef ANDROID
@@ -1284,10 +1285,10 @@ void Widget::Draw(UIContext& ctx)
     {
         if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) //this works even for non-items like TabControl etc.
         {
-            if (ImGui::IsKeyDown(ImGuiKey_LeftCtrl) || ImGui::IsKeyDown(ImGuiKey_RightCtrl))
+            if (ctx.touchMultiSelect || ImGui::IsKeyDown(ImGuiKey_LeftCtrl) || ImGui::IsKeyDown(ImGuiKey_RightCtrl))
             {
-                if (!stx::count(ctx.selected, ctx.root))
-                    toggle(ctx.selected, this);
+                stx::erase(ctx.selected, ctx.root);
+                toggle(ctx.selected, this);
             }
             else
                 ctx.selected = { this };
@@ -1308,7 +1309,7 @@ void Widget::Draw(UIContext& ctx)
         if (ctx.hovered == lastHovered) //e.g. child widget was not selected
             ctx.hovered = this;
         //next operations only with single selected widget
-        if (!ImGui::IsKeyDown(ImGuiKey_LeftCtrl) &&
+        if (!ctx.touchMultiSelect && !ImGui::IsKeyDown(ImGuiKey_LeftCtrl) &&
             ctx.selected.size() == 1 && ctx.selected[0] == this)
         {
             int resizeMode = 0;
@@ -7343,47 +7344,51 @@ bool Image::PickFileName(UIContext& ctx)
         return false;
     }
 
+    auto applyPicked = [this, &ctx](const std::string& picked) -> bool {
+        if (picked.empty())
+            return false;
+        auto outp = u8path(picked);
+        std::error_code ec;
+        auto rel = fs::relative(outp, u8path(ctx.workingDir), ec);
+        if (!ec && !rel.empty())
+        {
+            fs::path rpath = rel.relative_path(); //without C:/
+            outp.clear();
+            auto p = rpath.begin();
+            for (; p != rpath.end(); ++p) //skip initial .. bcoz parent is resolved automatically
+                if (*p != "..")
+                    break;
+            for (; p != rpath.end(); ++p)
+                outp /= *p;
+        }
+        if (outp.extension() == ".zip" || outp.extension() == ".res")
+        {
+            selectResource.zipFile = FindPath(u8string(outp), ctx);
+            selectResource.OpenPopup([=,&ctx](ImRad::ModalResult mr) mutable {
+                outp = "zip:" + u8string(outp / selectResource.selectedName);
+                fileName = generic_u8string(outp);
+                RefreshTexture(ctx);
+                });
+            return false;
+        }
+        fileName = generic_u8string(outp);
+        return true;
+    };
+
+    if (!HasNativeFileDialogs())
+    {
+        fileBrowser.Open(FileBrowser::Kind::Image, FileBrowser::Mode::Open, ctx.workingDir,
+            [this, &ctx, applyPicked](const std::string& picked) mutable {
+                if (applyPicked(picked))
+                    RefreshTexture(ctx);
+            });
+        return false;
+    }
+
     std::string picked = OpenFileDialog({
         "All Images (*.bmp; *.gif; *.jpg; *.png; *.tga)|bmp,gif,jpg,jpeg,png,tga",
         "Resource Files (*.res; *.zip)|res,zip" });
-    if (picked == "")
-        return false;
-
-    auto outp = u8path(picked);
-    outp = fs::relative(outp, u8path(ctx.workingDir));
-    fs::path rpath = outp.relative_path(); //without C:/
-    outp.clear();
-    auto p = rpath.begin();
-    for (; p != rpath.end(); ++p) //skip initial .. bcoz parent is resolved automatically
-        if (*p != "..")
-            break;
-    for (; p != rpath.end(); ++p)
-        outp /= *p;
-
-    if (outp.extension() == ".zip" || outp.extension() == ".res")
-    {
-        selectResource.zipFile = FindPath(u8string(outp), ctx);
-        selectResource.OpenPopup([=](ImRad::ModalResult mr) mutable {
-            outp = "zip:" + u8string(outp / selectResource.selectedName);
-            fileName = generic_u8string(outp);
-            RefreshTexture(ctx);
-            });
-        return false;
-        /*
-        inputName.title = "Resource file Asset";
-        inputName.hint = "Enter an image name";
-        inputName.OpenPopup([=](ImRad::ModalResult mr) mutable {
-            outp = "zip:" + u8string(outp / inputName.name);
-            fileName = generic_u8string(outp);
-            RefreshTexture(ctx);
-            });
-        return false;*/
-    }
-    else
-    {
-        fileName = generic_u8string(outp);
-        return true;
-    }
+    return applyPicked(picked);
 }
 
 void Image::RefreshTexture(UIContext& ctx)

@@ -2,6 +2,8 @@ package com.example.imrad;
 
 import android.app.NativeActivity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
@@ -283,12 +285,13 @@ public class MainActivity extends NativeActivity
         if (!text.startsWith(SENTINEL)) {
             OnSpecialKey(KeyEvent.KEYCODE_DEL);
         }
-        for (int i = startIdx; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c == '\n')
+        for (int i = startIdx; i < text.length(); ) {
+            int cp = text.codePointAt(i);
+            if (cp == '\n')
                 OnSpecialKey(KeyEvent.KEYCODE_ENTER);
             else
-                OnInputCharacter(c);
+                OnInputCharacter(cp);
+            i += Character.charCount(cp);
         }
         resetSentinelBuffer();
     }
@@ -357,6 +360,35 @@ public class MainActivity extends NativeActivity
 
     public void performHapticFeedback(int kind) {
         mView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+    }
+
+    public String getClipboardText() {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null && cm.hasPrimaryClip()) {
+                ClipData clip = cm.getPrimaryClip();
+                if (clip != null && clip.getItemCount() > 0) {
+                    CharSequence text = clip.getItemAt(0).coerceToText(this);
+                    if (text != null)
+                        return text.toString();
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
+    }
+
+    public void setClipboardText(final String text) {
+        final String safeText = text != null ? text : "";
+        runOnUiThread(() -> {
+            try {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("ImRAD", safeText));
+                }
+            } catch (Exception ignored) {
+            }
+        });
     }
 
     /** Returns /storage/emulated/0/Android/data/<pkg>/files (always writable without permission). */

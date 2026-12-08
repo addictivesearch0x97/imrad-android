@@ -35,12 +35,15 @@ void AboutDlg::Draw()
     /// @unit dp
     /// @begin TopWindow
     const float dp = ImRad::GetUserData().dpiScale;
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImVec2 maxSz = { vp->WorkSize.x - 16*dp, vp->WorkSize.y - 16*dp };
+    const float padX = std::min(40.f * dp, std::max(14.f * dp, maxSz.x * 0.06f));
     ID = ImGui::GetID("###AboutDlg");
     ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGui::GetStyleColorVec4(ImGuiCol_TitleBgActive));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 40*dp, 12*dp });
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { padX, 12*dp });
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, { 10*dp, 7*dp });
-    ImGui::SetNextWindowPos(ImRad::GetUserData().WorkRect().GetCenter(), 0, { 0.5f, 0.5f }); //Center
-    ImGui::SetNextWindowSize({ 0, 0 }); //{ 0, 0 }
+    ImGui::SetNextWindowPos(ImRad::GetUserData().WorkRect().GetCenter(), ImGuiCond_Appearing, { 0.5f, 0.5f }); //Center
+    ImGui::SetNextWindowSizeConstraints({ 0, 0 }, maxSz);
     bool tmpOpen = true;
     if (ImGui::BeginPopupModal("About###AboutDlg", &tmpOpen, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize))
     {
@@ -56,7 +59,7 @@ void AboutDlg::Draw()
         ImGui::PopStyleColor(1);
         DrawPopups();
         ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGui::GetStyleColorVec4(ImGuiCol_TitleBgActive));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 40*dp, 12*dp });
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { padX, 12*dp });
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, { 10*dp, 7*dp });
         /// @separator
 

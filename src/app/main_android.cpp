@@ -180,6 +180,19 @@ void UpdateScreenRect()
     }
 }
 
+static std::string g_ClipboardCache;
+static const char* Android_GetClipboardText(ImGuiContext*)
+{
+    g_ClipboardCache = GetAndroidClipboardText();
+    return g_ClipboardCache.c_str();
+}
+
+static void Android_SetClipboardText(ImGuiContext*, const char* text)
+{
+    g_ClipboardCache = text ? text : "";
+    SetAndroidClipboardText(g_ClipboardCache);
+}
+
 static int ShowSoftKeyboardInput(int mode)
 {
     if (!g_javaEnv || !g_nativeActivityClazz || !g_App || !g_App->activity)
@@ -307,6 +320,10 @@ static void PlatformInit(struct android_app* app)
 
         ImGui_ImplAndroid_Init(app->window);
         ImGui_ImplOpenGL3_Init("#version 300 es");
+
+        ImGuiPlatformIO& platform_io = ImGui::GetPlatformIO();
+        platform_io.Platform_GetClipboardTextFn = Android_GetClipboardText;
+        platform_io.Platform_SetClipboardTextFn = Android_SetClipboardText;
 
         // DPI must be known before the style (and its fonts) is loaded, so the
         // display info is queried first. InitPlatform() has already set the
@@ -498,7 +515,15 @@ static void handleAppCmd(struct android_app* app, int32_t appCmd)
         PlatformInit(app);
         break;
     case APP_CMD_TERM_WINDOW:
+        if (g_Initialized && ImGui::GetIO().IniFilename)
+            ImGui::SaveIniSettingsToDisk(ImGui::GetIO().IniFilename);
         FreeMem();
+        break;
+    case APP_CMD_PAUSE:
+    case APP_CMD_STOP:
+    case APP_CMD_SAVE_STATE:
+        if (g_Initialized && ImGui::GetIO().IniFilename)
+            ImGui::SaveIniSettingsToDisk(ImGui::GetIO().IniFilename);
         break;
     case APP_CMD_WINDOW_RESIZED:
     case APP_CMD_CONFIG_CHANGED:

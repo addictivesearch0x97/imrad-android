@@ -16,9 +16,10 @@ void MessageBox::Draw()
 
     float dp = ImRad::GetUserData().dpiScale;
     ID = ImGui::GetID("###MessageBox");
-    ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-    //todo: ImGuiCond_Appearing won't center
-    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, { 0.5f, 0.5f });
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImVec2 maxSz = { vp->WorkSize.x - 16 * dp, vp->WorkSize.y - 16 * dp };
+    ImGui::SetNextWindowPos(vp->GetWorkCenter(), ImGuiCond_Appearing, { 0.5f, 0.5f });
+    ImGui::SetNextWindowSizeConstraints({ 0, 0 }, maxSz);
     bool open = true;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 10*dp, 10*dp });
     if (ImGui::BeginPopupModal((title + "###MessageBox").c_str(), &open, ImGuiWindowFlags_AlwaysAutoResize))
@@ -29,7 +30,7 @@ void MessageBox::Draw()
             std::abs(ImGui::GetWindowSize().y - lastSize.y) >= 1;
         lastSize = ImGui::GetWindowSize();*/
 
-        const float WIDTH = 150 * dp;
+        const float WIDTH = std::min(240.f * dp, std::max(140.f * dp, maxSz.x - 60.f * dp));
         const char* ICON[] = { "", ICON_FA_CIRCLE_INFO, ICON_FA_TRIANGLE_EXCLAMATION, ICON_FA_CIRCLE_EXCLAMATION };
         const ImU32 ICONCLR[] = { 0, 0xffc03030, 0xff00b0b0, 0xff3030a0 };
         ImVec2 szm = ImGui::CalcTextSize(message.c_str(), 0, false, WIDTH);
@@ -46,7 +47,7 @@ void MessageBox::Draw()
             ImGui::SameLine(0, 2 * ImGui::GetStyle().ItemSpacing.x);
         }
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (height - szm.y) / 2);
-        ImGui::BeginChild("ch", { WIDTH * dp, height + 3 * ImGui::GetStyle().ItemSpacing.y });
+        ImGui::BeginChild("ch", { WIDTH, std::min(height + 3 * ImGui::GetStyle().ItemSpacing.y, maxSz.y * 0.6f) });
         ImGui::TextWrapped("%s", message.c_str());
         ImGui::EndChild();
         ImGui::Spacing();
