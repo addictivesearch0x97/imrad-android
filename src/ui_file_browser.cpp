@@ -34,7 +34,7 @@ void FileBrowser::Open(Kind k, Mode m, const std::string& defaultName,
     callback = std::move(clb);
     nameBuffer = defaultName;
     error.clear();
-    if (dir.empty())
+    if (dir.empty() || dir.rfind("/data/", 0) == 0)
         dir = GetUserPath();
     // Opening an image from a project should start next to that project.
     if (mode == Mode::Open && !defaultName.empty())
@@ -185,18 +185,53 @@ void FileBrowser::Draw()
         return;
     }
 
-    // Current directory, with an "up" button.
+    // Current directory, with an "up" button and storage shortcuts on Android.
     if (ImGui::Button(ICON_FA_ARROW_UP " Up"))
     {
         std::string parent = u8string(u8path(dir).parent_path());
+#ifdef ANDROID
+        if (!parent.empty() && parent != "/" && parent != "/storage" && parent != "/storage/emulated")
+#else
         std::string root = GetUserPath();
         if (!parent.empty() && parent.size() >= root.size())
+#endif
         {
             dir = parent;
             Refresh();
         }
     }
-    ImGui::SameLine();
+#ifdef ANDROID
+    {
+        std::string appProjects = GetAppExternalDataPath() + "/projects";
+        std::string pubImRad = GetPublicImRadPath();
+        bool hasAllAccess = HasAllFilesAccess();
+
+        ImGui::SameLine();
+        if (ImGui::Button(ICON_FA_FOLDER " Android/data"))
+        {
+            std::error_code ec;
+            fs::create_directories(u8path(appProjects), ec);
+            dir = appProjects;
+            Refresh();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(hasAllAccess ? (ICON_FA_HARD_DRIVE " /sdcard/ImRAD") : (ICON_FA_LOCK " /sdcard/ImRAD")))
+        {
+            if (hasAllAccess)
+            {
+                std::error_code ec;
+                fs::create_directories(u8path(pubImRad), ec);
+                dir = pubImRad;
+                Refresh();
+            }
+            else
+            {
+                RequestAllFilesAccess();
+                error = "Grant 'All files access' in Android Settings, then tap /sdcard/ImRAD again";
+            }
+        }
+    }
+#endif
     ImGui::TextDisabled("%s", dir.c_str());
     ImGui::Separator();
 

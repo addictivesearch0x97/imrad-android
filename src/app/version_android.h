@@ -7,7 +7,7 @@
 
 // Bumped whenever style/ or template/ change in a way that should refresh the
 // copy on an already installed device.
-#define IMRAD_ASSETS_VERSION "1"
+#define IMRAD_ASSETS_VERSION "2"
 
 // Version string baked into the app, mirrors CMAKE_PROJECT_VERSION in the
 // desktop build. The Gradle build passes -DIMRAD_VERSION=... to avoid

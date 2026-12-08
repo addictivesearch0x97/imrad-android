@@ -11,6 +11,8 @@ import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -355,5 +357,60 @@ public class MainActivity extends NativeActivity
 
     public void performHapticFeedback(int kind) {
         mView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+    }
+
+    /** Returns /storage/emulated/0/Android/data/<pkg>/files (always writable without permission). */
+    public String getAppExternalFilesPath() {
+        java.io.File dir = getExternalFilesDir(null);
+        if (dir != null) {
+            if (!dir.exists())
+                dir.mkdirs();
+            return dir.getAbsolutePath();
+        }
+        java.io.File fallback = getFilesDir();
+        return fallback != null ? fallback.getAbsolutePath() : "";
+    }
+
+    /** Returns /storage/emulated/0/ImRAD path. */
+    public String getPublicImRadPath() {
+        java.io.File ext = Environment.getExternalStorageDirectory();
+        if (ext != null)
+            return new java.io.File(ext, "ImRAD").getAbsolutePath();
+        return "/storage/emulated/0/ImRAD";
+    }
+
+    /** Returns true if full shared storage (/storage/emulated/0/ImRAD) is writable. */
+    public boolean hasAllFilesAccess() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return Environment.isExternalStorageManager();
+        }
+        return checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** Opens Android Settings screen to grant All Files Access (for /storage/emulated/0/ImRAD). */
+    public void requestAllFilesAccess() {
+        runOnUiThread(() -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                try {
+                    Intent intent = new Intent(
+                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.parse("package:" + getPackageName()));
+                    startActivity(intent);
+                } catch (Exception e) {
+                    try {
+                        Intent intent = new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);
+                        startActivity(intent);
+                    } catch (Exception e2) {
+                        Toast.makeText(this, "Cannot open storage permission settings", Toast.LENGTH_SHORT).show();
+                    }
+                }
+            } else {
+                requestPermissions(new String[]{
+                        android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                        android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+                }, 1001);
+            }
+        });
     }
 }
