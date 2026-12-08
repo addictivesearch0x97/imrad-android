@@ -163,6 +163,7 @@ void UpdateScreenRect()
     ImRad::GetUserData().kbdHeight = g_KbdHeight;
     switch (g_RotAngle) {
         case 0:
+        case 180:
             ImRad::GetUserData().displayOffsetMin = { 0, (float)g_StatusBarHeight };
             ImRad::GetUserData().displayOffsetMax = { 0, (float)g_NavBarHeight };
             break;
@@ -181,7 +182,7 @@ void UpdateScreenRect()
 
 static int ShowSoftKeyboardInput(int mode)
 {
-    if (!g_javaEnv || !g_nativeActivityClazz)
+    if (!g_javaEnv || !g_nativeActivityClazz || !g_App || !g_App->activity)
         return -1;
     jmethodID method_id = g_javaEnv->GetMethodID(g_nativeActivityClazz, "showSoftInput", "(I)V");
     if (method_id == nullptr)
@@ -192,7 +193,7 @@ static int ShowSoftKeyboardInput(int mode)
 
 static void PerformHapticFeedback(int kind)
 {
-    if (!g_javaEnv || !g_nativeActivityClazz)
+    if (!g_javaEnv || !g_nativeActivityClazz || !g_App || !g_App->activity)
         return;
     jmethodID method_id = g_javaEnv->GetMethodID(g_nativeActivityClazz, "performHapticFeedback", "(I)V");
     if (!method_id)
@@ -202,7 +203,7 @@ static void PerformHapticFeedback(int kind)
 
 static void GetDisplayInfo()
 {
-    if (!g_javaEnv || !g_nativeActivityClazz)
+    if (!g_javaEnv || !g_nativeActivityClazz || !g_App || !g_App->activity)
         return;
 
     jmethodID method_id = g_javaEnv->GetMethodID(g_nativeActivityClazz, "getDpi", "()I");
@@ -227,6 +228,7 @@ static void GetDisplayInfo()
 
 static void PlatformInit(struct android_app* app)
 {
+    g_App = app;
     ANativeWindow_acquire(app->window);
 
     if (g_EglDisplay == EGL_NO_DISPLAY)
@@ -283,16 +285,19 @@ static void PlatformInit(struct android_app* app)
 
         // JNI plumbing for the soft keyboard, haptics and display metrics.
         JavaVM* java_vm = app->activity->vm;
-        if (java_vm->GetEnv((void**)&g_javaEnv, JNI_VERSION_1_6) == JNI_ERR ||
-            java_vm->AttachCurrentThread(&g_javaEnv, nullptr) != JNI_OK)
+        if (java_vm->AttachCurrentThread(&g_javaEnv, nullptr) != JNI_OK)
         {
-            LOGE("JNI initialization failed");
+            LOGE("JNI AttachCurrentThread failed");
+            g_javaEnv = nullptr;
         }
         if (g_javaEnv)
         {
             jclass clazz = g_javaEnv->GetObjectClass(app->activity->clazz);
             if (clazz)
+            {
                 g_nativeActivityClazz = (jclass)g_javaEnv->NewGlobalRef(clazz);
+                g_javaEnv->DeleteLocalRef(clazz);
+            }
             if (!g_nativeActivityClazz)
                 LOGE("JNI class lookup failed");
         }
@@ -651,6 +656,7 @@ static int32_t handleInputEvent(struct android_app* app, AInputEvent* inputEvent
 
 void android_main(struct android_app* app)
 {
+    g_App = app;
     app->onAppCmd = handleAppCmd;
     app->onInputEvent = handleInputEvent;
     SetAndroidApp(app);
