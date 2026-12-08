@@ -301,7 +301,10 @@ void SettingsDlg::Draw()
         }
         ImGui::EndChild();
         ImGui::PopStyleColor();
-        vb1.UpdateSize(0, ImRad::VBox::Stretch(1.0f));
+        if (compactLayout)
+            vb1.AddSize(0, ImRad::VBox::Stretch(1.0f));
+        else
+            vb1.UpdateSize(0, ImRad::VBox::Stretch(1.0f));
         hb2.AddSize(1 * ImGui::GetStyle().ItemSpacing.x, ImRad::HBox::Stretch(1.0f));
         /// @end Child
 
