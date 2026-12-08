@@ -31,6 +31,8 @@
 static android_app* g_App = nullptr;
 static std::string g_RootPath;
 static std::string g_UserPath;
+static std::string g_ExternalDataPath;
+static std::string g_PublicImRadPath;
 
 void SetAndroidApp(android_app* app)
 {
@@ -40,6 +42,97 @@ void SetAndroidApp(android_app* app)
 static AAssetManager* Assets()
 {
     return g_App && g_App->activity ? g_App->activity->assetManager : nullptr;
+}
+
+static std::string CallJavaStringMethod(const char* methodName)
+{
+    if (!g_App || !g_App->activity)
+        return "";
+    JNIEnv* env = nullptr;
+    JavaVM* vm = g_App->activity->vm;
+    bool attached = false;
+    if (vm->GetEnv((void**)&env, JNI_VERSION_1_6) != JNI_OK)
+    {
+        if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK)
+            return "";
+        attached = true;
+    }
+    std::string res;
+    jclass clazz = env->GetObjectClass(g_App->activity->clazz);
+    if (clazz)
+    {
+        jmethodID mid = env->GetMethodID(clazz, methodName, "()Ljava/lang/String;");
+        if (mid)
+        {
+            jstring jstr = (jstring)env->CallObjectMethod(g_App->activity->clazz, mid);
+            if (jstr)
+            {
+                const char* chars = env->GetStringUTFChars(jstr, nullptr);
+                if (chars)
+                {
+                    res = chars;
+                    env->ReleaseStringUTFChars(jstr, chars);
+                }
+                env->DeleteLocalRef(jstr);
+            }
+        }
+        env->DeleteLocalRef(clazz);
+    }
+    if (attached)
+        vm->DetachCurrentThread();
+    return res;
+}
+
+static bool CallJavaBoolMethod(const char* methodName)
+{
+    if (!g_App || !g_App->activity)
+        return false;
+    JNIEnv* env = nullptr;
+    JavaVM* vm = g_App->activity->vm;
+    bool attached = false;
+    if (vm->GetEnv((void**)&env, JNI_VERSION_1_6) != JNI_OK)
+    {
+        if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK)
+            return false;
+        attached = true;
+    }
+    bool res = false;
+    jclass clazz = env->GetObjectClass(g_App->activity->clazz);
+    if (clazz)
+    {
+        jmethodID mid = env->GetMethodID(clazz, methodName, "()Z");
+        if (mid)
+            res = env->CallBooleanMethod(g_App->activity->clazz, mid) == JNI_TRUE;
+        env->DeleteLocalRef(clazz);
+    }
+    if (attached)
+        vm->DetachCurrentThread();
+    return res;
+}
+
+static void CallJavaVoidMethod(const char* methodName)
+{
+    if (!g_App || !g_App->activity)
+        return;
+    JNIEnv* env = nullptr;
+    JavaVM* vm = g_App->activity->vm;
+    bool attached = false;
+    if (vm->GetEnv((void**)&env, JNI_VERSION_1_6) != JNI_OK)
+    {
+        if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK)
+            return;
+        attached = true;
+    }
+    jclass clazz = env->GetObjectClass(g_App->activity->clazz);
+    if (clazz)
+    {
+        jmethodID mid = env->GetMethodID(clazz, methodName, "()V");
+        if (mid)
+            env->CallVoidMethod(g_App->activity->clazz, mid);
+        env->DeleteLocalRef(clazz);
+    }
+    if (attached)
+        vm->DetachCurrentThread();
 }
 
 // Reads a whole asset into memory. Returns false when the asset is missing.
@@ -66,38 +159,44 @@ static bool ReadAsset(const std::string& name, std::string* out)
     return true;
 }
 
-// Recursively unpacks one asset directory into `dstDir`.
-static void UnpackAssetDir(AAssetManager* mgr, const std::string& assetDir, const std::string& dstDir)
+static void UnpackSingleAsset(const std::string& assetPath, const std::string& dstPath)
+{
+    std::string data;
+    if (!ReadAsset(assetPath, &data))
+    {
+        LOGE("missing APK asset: %s", assetPath.c_str());
+        return;
+    }
+    std::error_code ec;
+    fs::create_directories(u8path(dstPath).parent_path(), ec);
+    std::ofstream fo(u8path(dstPath), std::ios::binary | std::ios::trunc);
+    if (!fo)
+    {
+        LOGE("cannot write %s", dstPath.c_str());
+        return;
+    }
+    fo.write(data.data(), (std::streamsize)data.size());
+}
+
+// Unpacks files inside one flat asset directory into `dstDir`.
+// NOTE: Android's AAssetDir_getNextFileName() ONLY enumerates files, NEVER
+// subdirectories! Subdirectories such as template/android, template/glfw,
+// template/sdl3 must therefore be unpacked explicitly.
+static void UnpackFlatAssetDir(AAssetManager* mgr, const std::string& assetDir, const std::string& dstDir)
 {
     AAssetDir* dir = AAssetManager_openDir(mgr, assetDir.c_str());
     if (!dir)
         return;
 
-    fs::create_directories(u8path(dstDir));
+    std::error_code ec;
+    fs::create_directories(u8path(dstDir), ec);
 
     const char* name = nullptr;
     while ((name = AAssetDir_getNextFileName(dir)) != nullptr)
     {
         std::string assetName = assetDir.empty() ? name : assetDir + "/" + name;
         std::string dstName = dstDir + "/" + name;
-
-        std::string data;
-        if (!ReadAsset(assetName, &data))
-        {
-            // Not a file: recurse into the subdirectory. AAssetDir cannot tell
-            // files and directories apart, so a failed file read means "try
-            // the directory case".
-            UnpackAssetDir(mgr, assetName, dstName);
-            continue;
-        }
-
-        std::ofstream fo(u8path(dstName), std::ios::binary | std::ios::trunc);
-        if (!fo)
-        {
-            LOGE("cannot write %s", dstName.c_str());
-            continue;
-        }
-        fo.write(data.data(), (std::streamsize)data.size());
+        UnpackSingleAsset(assetName, dstName);
     }
     AAssetDir_close(dir);
 }
@@ -118,15 +217,40 @@ static void UnpackAssetsOnce(const std::string& root, const char* versionTag)
         if (fi)
             std::getline(fi, current);
     }
-    if (current == versionTag && fs::exists(u8path(root + "/style/Roboto-Regular.ttf")))
+    if (current == versionTag &&
+        fs::exists(u8path(root + "/style/Roboto-Regular.ttf")) &&
+        fs::exists(u8path(root + "/template/android/main.cpp")) &&
+        fs::exists(u8path(root + "/template/glfw/main.cpp")) &&
+        fs::exists(u8path(root + "/template/sdl3/main.cpp")))
+    {
         return;
+    }
 
     LOGI("unpacking assets to %s", root.c_str());
-    for (const char* sub : { "style", "template", "doc" })
+
+    // 1. Styles & fonts
+    UnpackFlatAssetDir(mgr, "style", root + "/style");
+
+    // 2. Project templates (AAssetDir does not list subdirectories, so list each subfolder!)
+    for (const char* tsub : { "template", "template/glfw", "template/sdl3", "template/android" })
     {
-        std::string probe = std::string(sub) + "/";
-        UnpackAssetDir(mgr, sub, root + "/" + sub);
-        (void)probe;
+        UnpackFlatAssetDir(mgr, tsub, root + "/" + tsub);
+    }
+
+    // 3. Explicit fallback for known template files in case AAssetDir skips anything on OEM ROMs
+    const char* requiredAssets[] = {
+        "template/glfw/main.cpp",
+        "template/sdl3/main.cpp",
+        "template/android/main.cpp",
+        "template/android/CMakeLists.txt",
+        "template/android/MainActivity.java",
+        "template/android/AndroidManifest.xml",
+    };
+    for (const char* rel : requiredAssets)
+    {
+        std::string dst = root + "/" + rel;
+        if (!fs::exists(u8path(dst)))
+            UnpackSingleAsset(rel, dst);
     }
 
     std::ofstream fo(u8path(markerPath), std::ios::trunc);
@@ -164,8 +288,37 @@ std::string GetRootPath()
     return g_RootPath;
 }
 
+std::string GetAppExternalDataPath()
+{
+    return g_ExternalDataPath;
+}
+
+std::string GetPublicImRadPath()
+{
+    return g_PublicImRadPath;
+}
+
+bool HasAllFilesAccess()
+{
+    return CallJavaBoolMethod("hasAllFilesAccess");
+}
+
+void RequestAllFilesAccess()
+{
+    CallJavaVoidMethod("requestAllFilesAccess");
+}
+
 std::string GetUserPath()
 {
+    // If the user granted All Files Access, automatically create and prefer
+    // /storage/emulated/0/ImRAD; otherwise use /storage/emulated/0/Android/data/<pkg>/files/projects.
+    if (!g_PublicImRadPath.empty() && HasAllFilesAccess())
+    {
+        std::error_code ec;
+        fs::create_directories(u8path(g_PublicImRadPath), ec);
+        if (!ec && fs::exists(u8path(g_PublicImRadPath), ec))
+            return g_PublicImRadPath;
+    }
     return g_UserPath;
 }
 
@@ -174,20 +327,43 @@ void InitPlatform()
     if (!g_App || !g_App->activity)
         return;
 
-    // Files dir is private to the app and does not need any permission on any
-    // Android version (12..16 included). This is where projects are stored.
-    g_UserPath = g_App->activity->internalDataPath;
+    std::string internalDir = g_App->activity->internalDataPath ? g_App->activity->internalDataPath : "";
+    std::string externalDir = CallJavaStringMethod("getAppExternalFilesPath");
+    if (externalDir.empty() && g_App->activity->externalDataPath)
+        externalDir = g_App->activity->externalDataPath;
+    if (externalDir.empty())
+        externalDir = internalDir;
 
-    // The rest of the editor expects a flat "root" containing style/,
-    // template/ and the user's projects. Use a dedicated subdirectory so the
-    // ImGui ini file and the unpacked assets do not mix with projects.
-    g_RootPath = g_UserPath;
+    g_ExternalDataPath = externalDir;
+    g_PublicImRadPath = CallJavaStringMethod("getPublicImRadPath");
+    if (g_PublicImRadPath.empty())
+        g_PublicImRadPath = "/storage/emulated/0/ImRAD";
+
+    // Store unpacked editor assets (style/, template/) and user projects inside
+    // /storage/emulated/0/Android/data/com.example.imrad/files instead of /data/user/0/...
+    // so nothing has to read from the restricted system /data/user/0 folder, and
+    // users can inspect files without root!
+    g_RootPath = g_ExternalDataPath;
+    g_UserPath = g_ExternalDataPath + "/projects";
+    {
+        std::error_code ec;
+        fs::create_directories(u8path(g_RootPath), ec);
+        fs::create_directories(u8path(g_UserPath), ec);
+    }
+
+    // If All Files Access is already granted, ensure /storage/emulated/0/ImRAD exists too.
+    if (HasAllFilesAccess())
+    {
+        std::error_code ec;
+        fs::create_directories(u8path(g_PublicImRadPath), ec);
+    }
 
     // ASSETS_VERSION is bumped by the build when asset content changes, so an
     // app update refreshes style/template without wiping user projects.
     UnpackAssetsOnce(g_RootPath, IMRAD_ASSETS_VERSION);
 
-    LOGI("root path: %s", g_RootPath.c_str());
+    LOGI("root path: %s, user path: %s, public path: %s",
+         g_RootPath.c_str(), g_UserPath.c_str(), g_PublicImRadPath.c_str());
 }
 
 std::string OpenFileDialog(const std::vector<const char*>& filters)

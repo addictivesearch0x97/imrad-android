@@ -274,16 +274,7 @@ static void PlatformInit(struct android_app* app)
         ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
 
-        // Keep the ini in the app's private storage. g_IniFilename must outlive
-        // the ImGui context.
-        g_IniFilename = std::string(app->activity->internalDataPath) + "/imgui.ini";
-        io.IniFilename = g_IniFilename.c_str();
-        io.ConfigWindowsMoveFromTitleBarOnly = true;
-
-        ImGui_ImplAndroid_Init(app->window);
-        ImGui_ImplOpenGL3_Init("#version 300 es");
-
-        // JNI plumbing for the soft keyboard, haptics and display metrics.
+        // JNI plumbing for the soft keyboard, haptics, storage paths and display metrics.
         JavaVM* java_vm = app->activity->vm;
         if (java_vm->AttachCurrentThread(&g_javaEnv, nullptr) != JNI_OK)
         {
@@ -302,11 +293,20 @@ static void PlatformInit(struct android_app* app)
                 LOGE("JNI class lookup failed");
         }
 
-        // Unpacks assets (style, template) into the writable directory and
+        // Unpacks assets (style, template) into Android/data/<pkg>/files and
         // sets rootPath/GetUserPath().
         SetAndroidApp(app);
         InitPlatform();
         rootPath = GetRootPath();
+
+        // Keep imgui.ini in Android/data/<pkg>/files alongside unpacked assets.
+        // g_IniFilename must outlive the ImGui context.
+        g_IniFilename = rootPath + "/imgui.ini";
+        io.IniFilename = g_IniFilename.c_str();
+        io.ConfigWindowsMoveFromTitleBarOnly = true;
+
+        ImGui_ImplAndroid_Init(app->window);
+        ImGui_ImplOpenGL3_Init("#version 300 es");
 
         // DPI must be known before the style (and its fonts) is loaded, so the
         // display info is queried first. InitPlatform() has already set the

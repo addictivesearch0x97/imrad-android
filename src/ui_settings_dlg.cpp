@@ -2,6 +2,7 @@
 // visit https://github.com/tpecholt/imrad
 
 #include "ui_settings_dlg.h"
+#include "platform.h"
 #include "utils.h"
 
 SettingsDlg settingsDlg;
@@ -296,6 +297,25 @@ void SettingsDlg::Draw()
 
             ImRad::Spacing(1);
             ImGui::TextDisabled("Effective DPI factor: %s", dpiScale.c_str());
+
+#ifdef ANDROID
+            ImRad::Spacing(3);
+            ImGui::PushFont(nullptr, ::uiFontSize * 1.1f);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Android Storage");
+            ImGui::PopFont();
+
+            ImGui::TextDisabled("App data: %s", (GetAppExternalDataPath() + "/projects").c_str());
+            bool hasAll = HasAllFilesAccess();
+            ImGui::TextDisabled("Shared folder: %s (%s)",
+                GetPublicImRadPath().c_str(),
+                hasAll ? "Active" : "Permission required");
+            if (!hasAll)
+            {
+                if (ImGui::Button("Grant access to /storage/emulated/0/ImRAD"))
+                    RequestAllFilesAccess();
+            }
+#endif
 
             /// @separator
         }

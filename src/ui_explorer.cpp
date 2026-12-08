@@ -193,14 +193,13 @@ int ExplorerPathCallback(ImGuiInputTextCallbackData* data)
 void ExplorerUI(const CppGen& codeGen, std::function<void(const std::string& fpath)> openFileFunc, bool embedded)
 {
     explorerPath.reserve(1024); //ImGuiInputText_HistoryCallback doesn't allow buffer reallocation??
-    if (explorerPath == "")
-    {
 #ifdef ANDROID
+    if (explorerPath == "" || explorerPath.rfind("/data/", 0) == 0)
         explorerPath = GetUserPath();
 #else
+    if (explorerPath == "")
         explorerPath = u8string(fs::current_path());
 #endif
-    }
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 4, 4 });
     bool appearing = false;
@@ -220,6 +219,38 @@ void ExplorerUI(const CppGen& codeGen, std::function<void(const std::string& fpa
         autocompleted = false;
         moveFocus = FirstEntry;
     }
+
+#ifdef ANDROID
+    {
+        std::string appProjects = GetAppExternalDataPath() + "/projects";
+        std::string pubImRad = GetPublicImRadPath();
+        bool hasAllAccess = HasAllFilesAccess();
+        if (ImGui::Button(ICON_FA_FOLDER " Android/data"))
+        {
+            std::error_code ec;
+            fs::create_directories(u8path(appProjects), ec);
+            explorerPath = appProjects;
+            ReloadExplorer(codeGen);
+            moveFocus = FirstEntry;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(hasAllAccess ? (ICON_FA_HARD_DRIVE " /sdcard/ImRAD") : (ICON_FA_LOCK " /sdcard/ImRAD (Allow)")))
+        {
+            if (hasAllAccess)
+            {
+                std::error_code ec;
+                fs::create_directories(u8path(pubImRad), ec);
+                explorerPath = pubImRad;
+                ReloadExplorer(codeGen);
+                moveFocus = FirstEntry;
+            }
+            else
+            {
+                RequestAllFilesAccess();
+            }
+        }
+    }
+#endif
 
     float suggestionPosX = ImGui::GetCursorScreenPos().x;
     //clickable path box

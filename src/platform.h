@@ -25,6 +25,17 @@ std::string GetRootPath();
 /// On desktop this is unrestricted (empty means "no restriction").
 std::string GetUserPath();
 
+#ifdef ANDROID
+/// Android/data/<pkg>/files path (always writable without special permissions).
+std::string GetAppExternalDataPath();
+/// /storage/emulated/0/ImRAD path (shared user storage).
+std::string GetPublicImRadPath();
+/// True if /storage/emulated/0/ImRAD can be read/written directly.
+bool HasAllFilesAccess();
+/// Opens Android Settings to grant All Files Access for /storage/emulated/0/ImRAD.
+void RequestAllFilesAccess();
+#endif
+
 /// Called on startup, before the ImGui context is used. Android uses it to
 /// unpack assets/template and assets/style into the writable root.
 void InitPlatform();
