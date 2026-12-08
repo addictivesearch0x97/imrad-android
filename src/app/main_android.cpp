@@ -21,6 +21,10 @@
 #include <backends/imgui_impl_opengl3.h>
 
 #include <string>
+#include <cmath>
+#include <cfloat>
+#include <mutex>
+#include <vector>
 
 #include "utils.h"
 #include "platform.h"
@@ -52,12 +56,32 @@ static ImGuiID g_longPressID = 0;
 static JNIEnv* g_javaEnv = nullptr;
 static jclass g_nativeActivityClazz = nullptr;
 static bool g_backPressed = false;
+static std::mutex g_JniInputMutex;
+static std::vector<unsigned int> g_PendingChars;
+static std::vector<ImGuiKey> g_PendingKeys;
+
+// --- Touch & Multi-touch Gesture State --------------------------------------
+struct TouchGestureState
+{
+    bool fingerDown = false;
+    bool movedTooFar = false;
+    bool longPressFired = false;
+    bool twoFingerActive = false;
+    bool twoFingerCanvasGesture = false;
+    int clearHoverFrames = 0;
+    double downTime = 0.0;
+    ImVec2 downPos{ 0.f, 0.f };
+    ImVec2 lastPos{ 0.f, 0.f };
+    ImVec2 prevMid{ 0.f, 0.f };
+    float prevSpan = 0.f;
+};
+static TouchGestureState g_Touch;
 
 void SetAndroidApp(struct android_app* app);
 void UpdateScreenRect();
 
 // ---------------------------------------------------------------------------
-// JNI callbacks invoked by MainActivity.java
+// JNI callbacks invoked by MainActivity.java (run on Android UI thread!)
 // ---------------------------------------------------------------------------
 
 extern "C" JNIEXPORT void JNICALL
@@ -67,7 +91,8 @@ Java_com_example_imrad_MainActivity_OnGlobalLayout(JNIEnv*, jobject, jint status
     g_StatusBarHeight = statusBarHeight;
     g_NavBarHeight = navBarHeight;
     g_KbdHeight = kbdHeight;
-    bool kbdShown = (float)kbdHeight / ImRad::GetUserData().dpiScale > 100;
+    float dp = ImRad::GetUserData().dpiScale > 0.f ? ImRad::GetUserData().dpiScale : 1.f;
+    bool kbdShown = (float)kbdHeight / dp > 80.f;
     if (!kbdShown)
         g_ImeType = 0;
     UpdateScreenRect();
@@ -83,22 +108,46 @@ Java_com_example_imrad_MainActivity_OnScreenRotation(JNIEnv*, jobject, jint angl
 extern "C" JNIEXPORT void JNICALL
 Java_com_example_imrad_MainActivity_OnInputCharacter(JNIEnv*, jobject, jint ch)
 {
-    ImGui::GetIO().AddInputCharacter(ch);
+    std::lock_guard<std::mutex> lk(g_JniInputMutex);
+    g_PendingChars.push_back((unsigned int)ch);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_example_imrad_MainActivity_OnSpecialKey(JNIEnv*, jobject, jint code)
 {
-    ImGuiKey key = code == 4 ? ImGuiKey_AppBack : ImGuiKey_AppForward;
-    ImGui::GetIO().AddKeyEvent(key, true);
-    ImGui::GetIO().AddKeyEvent(key, false);
-    // The back gesture also arrives as ImGuiKey_AppBack, so editors and the
-    // in-app navigation can react to it the same way as on desktop.
-    if (code == 4)
+    if (code == 4) // AKEYCODE_BACK
+    {
         g_backPressed = true;
+        std::lock_guard<std::mutex> lk(g_JniInputMutex);
+        g_PendingKeys.push_back(ImGuiKey_AppBack);
+        return;
+    }
+
+    ImGuiKey key = ImGuiKey_AppForward;
+    switch (code)
+    {
+    case 67:  // AKEYCODE_DEL (Backspace)
+        key = ImGuiKey_Backspace;
+        break;
+    case 112: // AKEYCODE_FORWARD_DEL
+        key = ImGuiKey_Delete;
+        break;
+    case 66:  // AKEYCODE_ENTER
+    case 160: // AKEYCODE_NUMPAD_ENTER
+        key = ImGuiKey_Enter;
+        break;
+    case 61:  // AKEYCODE_TAB
+        key = ImGuiKey_Tab;
+        break;
+    default:
+        key = ImGuiKey_AppForward;
+        break;
+    }
+    std::lock_guard<std::mutex> lk(g_JniInputMutex);
+    g_PendingKeys.push_back(key);
 }
 
-// Back button: close the topmost popup, otherwise ask the editor to shut down.
+// Back button: close the topmost popup/panel, otherwise ask the editor to shut down.
 extern "C" JNIEXPORT void JNICALL
 Java_com_example_imrad_MainActivity_OnBackPressed(JNIEnv*, jobject)
 {
@@ -322,17 +371,66 @@ static void MainLoopStep()
     if (g_EglDisplay == EGL_NO_DISPLAY || g_EglSurface == EGL_NO_SURFACE)
         return;
 
-    // Handle the back button: close the topmost popup first, then quit.
+    ImGuiIO& io = ImGui::GetIO();
+
+    // Drain any character or key events sent from the Java UI thread.
+    {
+        std::vector<unsigned int> chars;
+        std::vector<ImGuiKey> keys;
+        {
+            std::lock_guard<std::mutex> lk(g_JniInputMutex);
+            chars.swap(g_PendingChars);
+            keys.swap(g_PendingKeys);
+        }
+        for (unsigned int ch : chars)
+            io.AddInputCharacter(ch);
+        for (ImGuiKey key : keys)
+        {
+            io.AddKeyEvent(key, true);
+            io.AddKeyEvent(key, false);
+        }
+    }
+
+    // Long-press right-click detection (~0.45s stationary single finger).
+    if (g_Touch.fingerDown && !g_Touch.twoFingerActive &&
+        !g_Touch.movedTooFar && !g_Touch.longPressFired)
+    {
+        double elapsed = ImGui::GetTime() - g_Touch.downTime;
+        if (elapsed >= 0.45)
+        {
+            g_Touch.longPressFired = true;
+            PerformHapticFeedback(0);
+            // Release left click and synthesize right click at finger location
+            io.AddMouseButtonEvent(0, false);
+            io.AddMousePosEvent(g_Touch.lastPos.x, g_Touch.lastPos.y);
+            io.AddMouseButtonEvent(1, true);
+            io.AddMouseButtonEvent(1, false);
+        }
+    }
+
+    // Clear stuck touch hover position a couple of frames after touch release so
+    // widgets don't stay highlighted forever, without breaking click handling on release.
+    if (!g_Touch.fingerDown && g_Touch.clearHoverFrames > 0)
+    {
+        --g_Touch.clearHoverFrames;
+        if (g_Touch.clearHoverFrames == 0)
+            io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    }
+
+    // Handle the back button: close open popups / cancel modes / return to Canvas first, then quit.
     if (g_backPressed)
     {
         g_backPressed = false;
-        if (ImGui::GetTopMostAndVisiblePopupModal())
-            ImGui::CloseCurrentPopup();
-        else
+        if (!EditorHandleBack())
             EditorRequestShutdown();
     }
 
     EditorBeginFrame();
+    if (EditorWantsShutdown())
+    {
+        ANativeActivity_finish(g_App->activity);
+        return;
+    }
 
     // Soft keyboard and haptics are driven by the editor's ImRad user data.
     if (ImRad::GetUserData().imeType != g_ImeType) {
@@ -352,6 +450,20 @@ static void MainLoopStep()
 
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplAndroid_NewFrame();
+
+    // Feed Android status bar, navigation bar, and soft keyboard insets into ImGui's
+    // main viewport before NewFrame() so WorkPos / WorkSize keep all windows, menus,
+    // and modal popups inside the visible safe area above the keyboard.
+    {
+        ImGuiViewportP* vp = (ImGuiViewportP*)ImGui::GetMainViewport();
+        const auto& ud = ImRad::GetUserData();
+        vp->BuildWorkInsetMin = ud.displayOffsetMin;
+        vp->BuildWorkInsetMax = {
+            ud.displayOffsetMax.x,
+            ud.displayOffsetMax.y + (float)ud.kbdHeight
+        };
+    }
+
     ImGui::NewFrame();
 
     EditorFrame(true);
@@ -396,6 +508,144 @@ static void handleAppCmd(struct android_app* app, int32_t appCmd)
 
 static int32_t handleInputEvent(struct android_app* app, AInputEvent* inputEvent)
 {
+    if (!g_Initialized)
+        return 0;
+
+    int32_t event_type = AInputEvent_getType(inputEvent);
+    if (event_type == AINPUT_EVENT_TYPE_MOTION)
+    {
+        int32_t source = AInputEvent_getSource(inputEvent);
+        if ((source & AINPUT_SOURCE_TOUCHSCREEN) == AINPUT_SOURCE_TOUCHSCREEN)
+        {
+            ImGuiIO& io = ImGui::GetIO();
+            int32_t action = AMotionEvent_getAction(inputEvent);
+            int32_t actionMasked = action & AMOTION_EVENT_ACTION_MASK;
+            size_t pointerCount = AMotionEvent_getPointerCount(inputEvent);
+
+            // Multi-touch (2+ fingers): pinch-to-zoom & two-finger pan on design canvas
+            if (pointerCount >= 2)
+            {
+                ImVec2 p0(AMotionEvent_getX(inputEvent, 0), AMotionEvent_getY(inputEvent, 0));
+                ImVec2 p1(AMotionEvent_getX(inputEvent, 1), AMotionEvent_getY(inputEvent, 1));
+                ImVec2 mid((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f);
+                float dx = p1.x - p0.x;
+                float dy = p1.y - p0.y;
+                float span = std::sqrt(dx * dx + dy * dy);
+
+                if (!g_Touch.twoFingerActive || actionMasked == AMOTION_EVENT_ACTION_POINTER_DOWN)
+                {
+                    g_Touch.twoFingerActive = true;
+                    g_Touch.movedTooFar = true;
+                    g_Touch.longPressFired = true;
+                    g_Touch.prevMid = mid;
+                    g_Touch.prevSpan = span;
+                    g_Touch.twoFingerCanvasGesture =
+                        EditorIsPointInDesignCanvas(mid.x, mid.y) ||
+                        EditorIsPointInDesignCanvas(p0.x, p0.y) ||
+                        EditorIsPointInDesignCanvas(p1.x, p1.y);
+
+                    // Release any in-flight single-finger left click so widgets don't get dragged
+                    io.AddMouseButtonEvent(0, false);
+                    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+                }
+                else if (actionMasked == AMOTION_EVENT_ACTION_MOVE)
+                {
+                    if (g_Touch.twoFingerCanvasGesture)
+                    {
+                        float panDx = mid.x - g_Touch.prevMid.x;
+                        float panDy = mid.y - g_Touch.prevMid.y;
+                        float zoomMult = (g_Touch.prevSpan > 12.f && span > 12.f)
+                            ? (span / g_Touch.prevSpan)
+                            : 1.f;
+                        EditorApplyCanvasGesture(panDx, panDy, zoomMult, mid.x, mid.y);
+                    }
+                    g_Touch.prevMid = mid;
+                    g_Touch.prevSpan = span;
+                }
+                else if (actionMasked == AMOTION_EVENT_ACTION_POINTER_UP ||
+                         actionMasked == AMOTION_EVENT_ACTION_UP ||
+                         actionMasked == AMOTION_EVENT_ACTION_CANCEL)
+                {
+                    if (pointerCount <= 2)
+                    {
+                        // Keep twoFingerActive true until the remaining finger also lifts
+                        // so lifting from 2->1 finger doesn't trigger an accidental click!
+                        g_Touch.prevSpan = 0.f;
+                    }
+                }
+                return 1;
+            }
+
+            // Single pointer events
+            float x = AMotionEvent_getX(inputEvent, 0);
+            float y = AMotionEvent_getY(inputEvent, 0);
+
+            if (actionMasked == AMOTION_EVENT_ACTION_DOWN)
+            {
+                g_Touch.fingerDown = true;
+                g_Touch.movedTooFar = false;
+                g_Touch.longPressFired = false;
+                g_Touch.twoFingerActive = false;
+                g_Touch.twoFingerCanvasGesture = false;
+                g_Touch.clearHoverFrames = 0;
+                g_Touch.downTime = ImGui::GetTime();
+                g_Touch.downPos = { x, y };
+                g_Touch.lastPos = { x, y };
+            }
+            else if (actionMasked == AMOTION_EVENT_ACTION_MOVE)
+            {
+                if (g_Touch.twoFingerActive)
+                    return 1; // swallow leftover single finger after a 2-finger gesture
+
+                g_Touch.lastPos = { x, y };
+                float slop = 10.f * (ImRad::GetUserData().dpiScale > 0.f ? ImRad::GetUserData().dpiScale : 1.f);
+                float dx = x - g_Touch.downPos.x;
+                float dy = y - g_Touch.downPos.y;
+                if (dx * dx + dy * dy > slop * slop)
+                    g_Touch.movedTooFar = true;
+
+                if (g_Touch.longPressFired)
+                {
+                    // Context menu already opened by long press; let finger move highlight menu items
+                    io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
+                    io.AddMousePosEvent(x, y);
+                    return 1;
+                }
+            }
+            else if (actionMasked == AMOTION_EVENT_ACTION_UP ||
+                     actionMasked == AMOTION_EVENT_ACTION_CANCEL)
+            {
+                bool wasTwoFinger = g_Touch.twoFingerActive;
+                bool wasLongPress = g_Touch.longPressFired;
+
+                g_Touch.fingerDown = false;
+                g_Touch.twoFingerActive = false;
+                g_Touch.twoFingerCanvasGesture = false;
+                g_Touch.longPressFired = false;
+                g_Touch.clearHoverFrames = 2;
+
+                if (wasTwoFinger)
+                {
+                    io.AddMouseButtonEvent(0, false);
+                    return 1;
+                }
+                if (wasLongPress)
+                {
+                    // If the user held and dragged onto a popup menu item, tap-select it on release;
+                    // if they lifted without moving, keep the context menu open!
+                    if (g_Touch.movedTooFar)
+                    {
+                        io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
+                        io.AddMousePosEvent(x, y);
+                        io.AddMouseButtonEvent(0, true);
+                        io.AddMouseButtonEvent(0, false);
+                    }
+                    return 1;
+                }
+            }
+        }
+    }
+
     return ImGui_ImplAndroid_HandleInputEvent(inputEvent);
 }
 

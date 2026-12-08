@@ -32,6 +32,20 @@ bool EditorWantsShutdown();
 /// Asks the editor to close (back button / window close).
 void EditorRequestShutdown();
 
+/// Handles Android back navigation inside the editor (closes active drawers,
+/// cancels pending widget placement, etc.). Returns true if consumed.
+bool EditorHandleBack();
+
+/// Applies a two-finger pan/zoom gesture to the design canvas.
+/// `pinchCenter` is in screen coordinates, `scaleFactor` is multiplicative
+/// (1.0 = no zoom change), and `panDelta` is screen-space translation.
+void EditorApplyCanvasGesture(float pinchCenterX, float pinchCenterY,
+                              float scaleFactor, float panDeltaX, float panDeltaY);
+
+/// Returns true if screen point (x, y) lies inside the central design canvas
+/// and no modal/popup window is covering it.
+bool EditorIsPointInDesignCanvas(float x, float y);
+
 /// Releases per-platform resources owned by the core. Call before destroying
 /// the ImGui context.
 void EditorShutdown();
@@ -39,3 +53,4 @@ void EditorShutdown();
 // Shared editor state that the front ends need.
 extern std::string rootPath;
 extern bool reloadStyle;
+

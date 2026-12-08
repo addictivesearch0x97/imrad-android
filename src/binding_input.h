@@ -20,6 +20,12 @@ inline const uint32_t RENAME_COLOR = 0xff004080;
 
 inline bool IsHighlighted(const std::string& id)
 {
+#ifdef ANDROID
+    // Touch-friendly highlight: show inline combo arrows and action buttons
+    // without requiring mouse hover (which doesn't exist on touchscreens).
+    (void)id;
+    return true;
+#else
     ImGuiID iid = ImGui::GetID(id.c_str());
     if (ImGui::GetHoveredID() == iid || ImGui::GetActiveID() == iid || ImGui::GetFocusID() == iid)
         return true;
@@ -27,6 +33,7 @@ inline bool IsHighlighted(const std::string& id)
     if (ImGui::IsPopupOpen(popupId, 0))
         return true;
     return false;
+#endif
 }
 
 enum {
@@ -56,9 +63,13 @@ inline bool BindingButton(const char* label, bindable<T>* val, const std::string
     else
         bound = !val->empty() && !val->has_value();
 
+#ifdef ANDROID
+    const float bsize = 0.85f * ImGui::GetFontSize();
+#else
     const float bsize = 0.6f * ImGui::GetFontSize();
+#endif
     ImGui::PushStyleColor(ImGuiCol_Button, bound ? 0xff0080ff : 0xffc0c0c0);
-    float sp = (ImGui::GetFrameHeight() - bsize) / 2;
+    float sp = std::max(0.f, (ImGui::GetFrameHeight() - bsize) / 2);
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + sp);
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + sp);
     ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
@@ -119,9 +130,15 @@ bool InputDirectVal(direct_val<T, false>* val, int fl, UIContext& ctx)
         if (ImRad::IsCurrentItemDisabled())
             high = false;
         changed = ImGui::InputInt(id.c_str(), val->access(), high ? 1 : 0);
+        if (ImGui::IsItemActive())
+            ImRad::GetUserData().imeType = ImRad::ImeNumber;
     }
     else if constexpr (std::is_same_v<T, float>)
+    {
         changed = ImGui::InputFloat(id.c_str(), val->access(), 0, 0, "%.f");
+        if (ImGui::IsItemActive())
+            ImRad::GetUserData().imeType = ImRad::ImeDecimal;
+    }
     else
         assert(false);
 
@@ -135,6 +152,8 @@ inline bool InputDirectVal(direct_val<dimension_t>* val, int flags, UIContext& c
         ctx.pgbFont : ctx.pgFont);
     std::string id = "##" + std::to_string((uint64_t)val);
     bool changed = ImGui::InputFloat(id.c_str(), val->access(), 0, 0, "%.0f");
+    if (ImGui::IsItemActive())
+        ImRad::GetUserData().imeType = ImRad::ImeDecimal;
     ImGui::PopFont();
     return changed;
 }
@@ -146,6 +165,8 @@ inline bool InputDirectVal(direct_val<pzdimension_t>* val, UIContext& ctx)
     std::string tmp = val->has_value() ? std::to_string((int)*val->access()) : "";
     std::string hint = ImGui::GetActiveID() == ImGui::GetCurrentWindow()->GetID(id.c_str()) ? "" : PARENT_STR;
     bool changed = ImGui::InputTextWithHint(id.c_str(), hint.c_str(), &tmp, ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_AutoSelectAll);
+    if (ImGui::IsItemActive())
+        ImRad::GetUserData().imeType = ImRad::ImeDecimal;
     if (changed)
     {
         std::istringstream is(tmp);
@@ -180,6 +201,8 @@ inline bool InputDirectVal(direct_val<pzdimension2_t>* val, UIContext& ctx)
             if (!is && ImGui::IsItemDeactivatedAfterEdit())
                 val->clear();
         }
+        if (ImGui::IsItemActive())
+            ImRad::GetUserData().imeType = ImRad::ImeDecimal;
         ImGui::PopItemWidth();
         ImGui::PopID();
     }
@@ -478,6 +501,15 @@ inline bool InputBindable(bindable<T>* val, const std::string& type, int flags, 
         if (flags & InputBindable_ParentStr)
             hint = ImGui::GetActiveID() == ImGui::GetCurrentWindow()->GetID(id.c_str()) ? "" : PARENT_STR;
         changed = ImGui::InputTextWithHint(id.c_str(), hint.c_str(), val->access(), fl, DefaultCharFilter);
+        if (ImGui::IsItemActive())
+        {
+            if constexpr (std::is_same_v<T, int>)
+                ImRad::GetUserData().imeType = val->has_value() ? ImRad::ImeNumber : ImRad::ImeText;
+            else if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>)
+                ImRad::GetUserData().imeType = val->has_value() ? ImRad::ImeDecimal : ImRad::ImeText;
+            else
+                ImRad::GetUserData().imeType = ImRad::ImeText;
+        }
         ImGui::PopFont();
 
         if (ImGui::CalcTextSize(val->access()->c_str()).x > ImGui::GetItemRectSize().x)
@@ -854,6 +886,8 @@ inline bool InputBindable(bindable<std::string>* val, int flags, UIContext& ctx,
         }
         std::string valStr = val->tr_singular();
         changed = ImGui::InputText(id.c_str(), &valStr, fl, DefaultCharFilter);
+        if (ImGui::IsItemActive() && !(fl & ImGuiInputTextFlags_ReadOnly))
+            ImRad::GetUserData().imeType = ImRad::ImeText;
         if (changed)
             val->set_tr(val->tr_context(), valStr, val->tr_plural(), val->tr_pvar());
         ImGui::PopStyleColor();
@@ -866,6 +900,8 @@ inline bool InputBindable(bindable<std::string>* val, int flags, UIContext& ctx,
     }
     else {
         changed = ImGui::InputText(id.c_str(), val->access(), ImGuiInputTextFlags_CallbackCharFilter, DefaultCharFilter);
+        if (ImGui::IsItemActive())
+            ImRad::GetUserData().imeType = ImRad::ImeText;
     }
     ImGui::PopFont();
 
@@ -1053,6 +1089,8 @@ inline bool InputBindable(bindable<dimension_t>* val, int flags, UIContext& ctx)
     if (flags & InputBindable_ParentStr)
         hint = ImGui::GetActiveID() == ImGui::GetCurrentWindow()->GetID(id.c_str()) ? "" : PARENT_STR;
     bool changed = ImGui::InputTextWithHint(id.c_str(), hint.c_str(), val->access(), fl, DefaultCharFilter);
+    if (ImGui::IsItemActive())
+        ImRad::GetUserData().imeType = val->has_value() ? ImRad::ImeDecimal : ImRad::ImeText;
     /*std::string tmp = *val->access();
     bool active = ImGui::GetFocusID() == ImGui::GetID(id.c_str()) ||
         ImGui::GetActiveID() == ImGui::GetID(id.c_str());

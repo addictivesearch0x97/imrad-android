@@ -47,10 +47,14 @@ void SettingsDlg::Draw()
     ID = ImGui::GetID("###SettingsDlg");
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 8*dp, 8*dp });
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, { 8*dp, 4*dp });
-    ImGui::SetNextWindowSize({ 500*dp, 380*dp }, ImGuiCond_FirstUseEver); //{ 500*dp, 380*dp }
-    ImGui::SetNextWindowSizeConstraints({ 0, 0 }, { FLT_MAX, FLT_MAX });
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImVec2 maxSz = { vp->WorkSize.x - 12*dp, vp->WorkSize.y - 12*dp };
+    ImVec2 initSz = { std::min(520*dp, maxSz.x), std::min(440*dp, maxSz.y) };
+    ImGui::SetNextWindowPos(vp->GetWorkCenter(), ImGuiCond_Appearing, { 0.5f, 0.5f });
+    ImGui::SetNextWindowSize(initSz, ImGuiCond_Appearing);
+    ImGui::SetNextWindowSizeConstraints({ std::min(280*dp, maxSz.x), std::min(240*dp, maxSz.y) }, maxSz);
     bool tmpOpen = true;
-    if (ImGui::BeginPopupModal("Settings###SettingsDlg", &tmpOpen, ImGuiWindowFlags_NoCollapse))
+    if (ImGui::BeginPopupModal("Settings###SettingsDlg", &tmpOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings))
     {
         if (ImRad::GetUserData().activeActivity != "")
             ImRad::RenderDimmedBackground(ImRad::GetUserData().WorkRect(), ImRad::GetUserData().dimBgRatio);
@@ -68,54 +72,68 @@ void SettingsDlg::Draw()
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, { 8*dp, 4*dp });
         /// @separator
 
-        /// @begin Selectable
-        vb1.BeginLayout();
-        hb1.BeginLayout();
-        ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, { 0, 0.5f });
-        ImRad::Selectable("Category", false, ImGuiSelectableFlags_NoAutoClosePopups | ImGuiSelectableFlags_Disabled, { hb1.GetSize(), 0 });
-        ImGui::PopStyleVar();
-        vb1.AddSize(0 * ImGui::GetStyle().ItemSpacing.y, ImRad::VBox::ItemSize);
-        hb1.AddSize(0 * ImGui::GetStyle().ItemSpacing.x, ImRad::HBox::Stretch(0.3f));
-        /// @end Selectable
-
-        /// @begin Selectable
-        ImGui::SameLine(0, 1 * ImGui::GetStyle().ItemSpacing.x);
-        ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, { 0, 0 });
-        ImRad::Selectable("Environment Settings", false, ImGuiSelectableFlags_NoAutoClosePopups | ImGuiSelectableFlags_Disabled, { hb1.GetSize(), 0 });
-        ImGui::PopStyleVar();
-        vb1.UpdateSize(0, ImRad::VBox::ItemSize);
-        hb1.AddSize(1 * ImGui::GetStyle().ItemSpacing.x, ImRad::HBox::Stretch(1.0f));
-        /// @end Selectable
-
-        /// @begin Table
-        hb2.BeginLayout();
-        ImRad::Spacing(1);
-        if (ImGui::BeginTable("table1", 1, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_BordersOuterH | ImGuiTableFlags_BordersOuterV, { hb2.GetSize(), vb1.GetSize() }))
+        const bool compactLayout = ImGui::GetWindowWidth() < 440 * dp;
+        if (!compactLayout)
         {
-            ImGui::TableSetupColumn("A", 0, 0);
-            ImGui::TableSetupScrollFreeze(0, 0);
-            ImGui::TableNextRow(0, 0);
-            ImGui::TableSetColumnIndex(0);
-            /// @separator
-
             /// @begin Selectable
+            vb1.BeginLayout();
+            hb1.BeginLayout();
             ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, { 0, 0.5f });
-            ImRad::Selectable("\xee\x85\xa3  Environment", true, ImGuiSelectableFlags_NoAutoClosePopups, { -1, 30*dp });
+            ImRad::Selectable("Category", false, ImGuiSelectableFlags_NoAutoClosePopups | ImGuiSelectableFlags_Disabled, { hb1.GetSize(), 0 });
             ImGui::PopStyleVar();
+            vb1.AddSize(0 * ImGui::GetStyle().ItemSpacing.y, ImRad::VBox::ItemSize);
+            hb1.AddSize(0 * ImGui::GetStyle().ItemSpacing.x, ImRad::HBox::Stretch(0.3f));
             /// @end Selectable
 
-            /// @separator
-            ImGui::EndTable();
+            /// @begin Selectable
+            ImGui::SameLine(0, 1 * ImGui::GetStyle().ItemSpacing.x);
+            ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, { 0, 0 });
+            ImRad::Selectable("Environment Settings", false, ImGuiSelectableFlags_NoAutoClosePopups | ImGuiSelectableFlags_Disabled, { hb1.GetSize(), 0 });
+            ImGui::PopStyleVar();
+            vb1.UpdateSize(0, ImRad::VBox::ItemSize);
+            hb1.AddSize(1 * ImGui::GetStyle().ItemSpacing.x, ImRad::HBox::Stretch(1.0f));
+            /// @end Selectable
+
+            /// @begin Table
+            hb2.BeginLayout();
+            ImRad::Spacing(1);
+            if (ImGui::BeginTable("table1", 1, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_BordersOuterH | ImGuiTableFlags_BordersOuterV, { hb2.GetSize(), vb1.GetSize() }))
+            {
+                ImGui::TableSetupColumn("A", 0, 0);
+                ImGui::TableSetupScrollFreeze(0, 0);
+                ImGui::TableNextRow(0, 0);
+                ImGui::TableSetColumnIndex(0);
+                /// @separator
+
+                /// @begin Selectable
+                ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, { 0, 0.5f });
+                ImRad::Selectable("\xee\x85\xa3  Environment", true, ImGuiSelectableFlags_NoAutoClosePopups, { -1, 30*dp });
+                ImGui::PopStyleVar();
+                /// @end Selectable
+
+                /// @separator
+                ImGui::EndTable();
+            }
+            vb1.AddSize(2 * ImGui::GetStyle().ItemSpacing.y, ImRad::VBox::Stretch(1.0f));
+            hb2.AddSize(0 * ImGui::GetStyle().ItemSpacing.x, ImRad::HBox::Stretch(0.3f));
+            /// @end Table
+
+            ImGui::SameLine(0, 1 * ImGui::GetStyle().ItemSpacing.x);
         }
-        vb1.AddSize(2 * ImGui::GetStyle().ItemSpacing.y, ImRad::VBox::Stretch(1.0f));
-        hb2.AddSize(0 * ImGui::GetStyle().ItemSpacing.x, ImRad::HBox::Stretch(0.3f));
-        /// @end Table
+        else
+        {
+            vb1.BeginLayout();
+            hb2.BeginLayout();
+        }
 
         /// @begin Child
-        ImGui::SameLine(0, 1 * ImGui::GetStyle().ItemSpacing.x);
         ImGui::PushStyleColor(ImGuiCol_ChildBg, 0xffd0d0d0);
-        if (ImGui::BeginChild("child2", { hb2.GetSize(), vb1.GetSize() }, ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoSavedSettings))
+        ImVec2 childSz = compactLayout ? ImVec2{ -1, -36*dp } : ImVec2{ hb2.GetSize(), vb1.GetSize() };
+        if (ImGui::BeginChild("child2", childSz, ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoSavedSettings))
         {
+#ifdef ANDROID
+            ImRad::ScrollWhenDragging(false);
+#endif
             /// @separator
 
             /// @begin Text
@@ -248,26 +266,36 @@ void SettingsDlg::Draw()
             ImRad::Spacing(4);
             ImGui::PushFont(nullptr, ::uiFontSize*1.1f);
             ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("UI Scale");
+            ImGui::TextUnformatted("UI Scale & Touch");
             ImGui::PopFont();
             /// @end Text
 
             /// @begin Selectable
             ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, { 0, 0 });
             ImGui::AlignTextToFramePadding();
-            ImRad::Selectable("Scale:", false, ImGuiSelectableFlags_NoAutoClosePopups | ImGuiSelectableFlags_Disabled, { 45*dp, 0 });
+            ImRad::Selectable("UI Scale:", false, ImGuiSelectableFlags_NoAutoClosePopups | ImGuiSelectableFlags_Disabled, { 65*dp, 0 });
             ImGui::PopStyleVar();
             /// @end Selectable
 
-            /// @begin Input
             ImGui::SameLine(0, 1 * ImGui::GetStyle().ItemSpacing.x);
-            ImGui::BeginDisabled(true);
-            ImGui::SetNextItemWidth(150*dp);
-            ImGui::InputText("##dpiScale", &dpiScale, 0);
-            if (ImGui::IsItemActive())
-                ImRad::GetUserData().imeType = ImRad::ImeText;
-            ImGui::EndDisabled();
-            /// @end Input
+            if (ImGui::Button("-##scaleDec", { 28*dp, 0 }))
+                uiScalePercent = std::clamp(std::round((uiScalePercent - 10.f) / 5.f) * 5.f, 50.f, 200.f);
+            ImGui::SameLine(0, 0.5f * ImGui::GetStyle().ItemSpacing.x);
+            ImGui::SetNextItemWidth(std::max(90.f*dp, std::min(150.f*dp, ImGui::GetContentRegionAvail().x - 95.f*dp)));
+            ImGui::SliderFloat("##uiScaleSlider", &uiScalePercent, 50.f, 200.f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SameLine(0, 0.5f * ImGui::GetStyle().ItemSpacing.x);
+            if (ImGui::Button("+##scaleInc", { 28*dp, 0 }))
+                uiScalePercent = std::clamp(std::round((uiScalePercent + 10.f) / 5.f) * 5.f, 50.f, 200.f);
+            ImGui::SameLine(0, 0.5f * ImGui::GetStyle().ItemSpacing.x);
+            if (ImGui::Button("100%##scaleRst"))
+                uiScalePercent = 100.f;
+
+            ImRad::Spacing(1);
+            ImGui::Checkbox("Mobile Workspace Mode (compact tabs & panels)", &mobileLayout);
+            ImGui::Checkbox("Enlarged Touch Zones (bigger hitboxes, handles & scrollbars)", &enlargedTouchZones);
+
+            ImRad::Spacing(1);
+            ImGui::TextDisabled("Effective DPI factor: %s", dpiScale.c_str());
 
             /// @separator
         }

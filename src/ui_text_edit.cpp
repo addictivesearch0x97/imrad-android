@@ -51,10 +51,13 @@ void TextEdit::Draw()
     /// @begin TopWindow
     const float dp = ImRad::GetUserData().dpiScale;
     ID = ImGui::GetID("###TextEdit");
-    ImGui::SetNextWindowSize({ 420*dp, 380*dp }, ImGuiCond_FirstUseEver); //{ 420*dp, 380*dp }
-    ImGui::SetNextWindowSizeConstraints({ 0, 0 }, { FLT_MAX, FLT_MAX });
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImVec2 maxSz = { vp->WorkSize.x - 12*dp, vp->WorkSize.y - 12*dp };
+    ImGui::SetNextWindowPos(vp->GetWorkCenter(), ImGuiCond_Appearing, { 0.5f, 0.5f });
+    ImGui::SetNextWindowSize({ std::min(420*dp, maxSz.x), std::min(380*dp, maxSz.y) }, ImGuiCond_Appearing);
+    ImGui::SetNextWindowSizeConstraints({ std::min(260*dp, maxSz.x), std::min(220*dp, maxSz.y) }, maxSz);
     bool tmpOpen = true;
-    if (ImGui::BeginPopupModal("Text Editor###TextEdit", &tmpOpen, 0))
+    if (ImGui::BeginPopupModal("Text Editor###TextEdit", &tmpOpen, ImGuiWindowFlags_NoSavedSettings))
     {
         if (ImRad::GetUserData().activeActivity != "")
             ImRad::RenderDimmedBackground(ImRad::GetUserData().WorkRect(), ImRad::GetUserData().dimBgRatio);

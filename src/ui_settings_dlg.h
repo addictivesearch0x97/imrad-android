@@ -22,6 +22,9 @@ public:
     std::string designFontName;
     std::string designFontSize;
     std::string dpiScale;
+    float uiScalePercent = 100.f;
+    bool mobileLayout = false;
+    bool enlargedTouchZones = true;
     /// @end interface
 
 private:

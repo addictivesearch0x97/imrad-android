@@ -396,7 +396,11 @@ void UINode::DrawSnap(UIContext& ctx)
     ctx.snapUseNextSpacing = false;
     ctx.snapSetNextSameLine = false;
 
+#ifdef ANDROID
+    const float MARGIN = std::max(7.f, 14.f * ImRad::GetUserData().dpiScale);
+#else
     const float MARGIN = 7;
+#endif
     assert(ctx.parents.back() == this);
     size_t level = ctx.parents.size() - 1;
     int snapOp = Behavior();
@@ -1311,7 +1315,11 @@ void Widget::Draw(UIContext& ctx)
             const ImVec2 mousePos = ImGui::IsMouseDown(ImGuiMouseButton_Left) ?
                 ImGui::GetIO().MouseClickedPos[ImGuiMouseButton_Left] :
                 ImGui::GetMousePos();
-           const float threshold = 5 * ImGui::GetStyle().FontScaleDpi;
+#ifdef ANDROID
+            const float threshold = 12 * ImGui::GetStyle().FontScaleDpi;
+#else
+            const float threshold = 5 * ImGui::GetStyle().FontScaleDpi;
+#endif
             if ((Behavior() & HasSizeX) && size_x.has_value())
             {
                 if (std::abs(mousePos.x - cached_pos.x) < threshold)
@@ -1545,6 +1553,29 @@ void Widget::Draw(UIContext& ctx)
             cached_pos - ImVec2(1, 1), cached_pos + cached_size,
             selected ? ctx.colors[UIContext::Selected] : ctx.colors[UIContext::Hovered],
             0, 0, th);
+#ifdef ANDROID
+        if (selected && ctx.selected.size() == 1 && !ctx.beingResized)
+        {
+            float hs = 4.f * ImRad::GetUserData().dpiScale;
+            ImU32 hclr = ctx.colors[UIContext::Selected];
+            if ((Behavior() & HasSizeX) && size_x.has_value())
+            {
+                ImVec2 midR = { cached_pos.x + cached_size.x, cached_pos.y + cached_size.y * 0.5f };
+                drawList->AddCircleFilled(midR, hs, hclr);
+            }
+            if ((Behavior() & HasSizeY) && size_y.has_value())
+            {
+                ImVec2 midB = { cached_pos.x + cached_size.x * 0.5f, cached_pos.y + cached_size.y };
+                drawList->AddCircleFilled(midB, hs, hclr);
+            }
+            if ((Behavior() & HasSizeX) && size_x.has_value() &&
+                (Behavior() & HasSizeY) && size_y.has_value())
+            {
+                ImVec2 br = cached_pos + cached_size;
+                drawList->AddCircleFilled(br, hs * 1.15f, hclr);
+            }
+        }
+#endif
         //dl->PopClipRect();
     }
     if (ctx.mode == UIContext::SnapInsert && !ctx.snapParent)

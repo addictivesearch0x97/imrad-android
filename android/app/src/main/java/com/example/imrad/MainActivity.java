@@ -19,10 +19,14 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputConnectionWrapper;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.Toast;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 /**
  * Hosts the native ImRAD editor.
@@ -41,8 +45,11 @@ import android.widget.Toast;
 public class MainActivity extends NativeActivity
         implements TextWatcher, android.widget.TextView.OnEditorActionListener {
 
+    private static final String SENTINEL = " ";
     private EditText mEditText;
     private View mView;
+    private boolean mSelfChange = false;
+    private OnBackInvokedCallback mBackCallback;
 
     // Native hooks (implemented in src/app/main_android.cpp)
     private native void OnGlobalLayout(int statusBarHeight, int navBarHeight, int kbdHeight);
@@ -50,6 +57,13 @@ public class MainActivity extends NativeActivity
     private native void OnInputCharacter(int ch);
     private native void OnSpecialKey(int code);
     private native void OnBackPressed();
+
+    private void resetSentinelBuffer() {
+        mSelfChange = true;
+        mEditText.setText(SENTINEL);
+        mEditText.setSelection(SENTINEL.length());
+        mSelfChange = false;
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -76,10 +90,44 @@ public class MainActivity extends NativeActivity
         setContentView(layout, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        mEditText = new EditText(this);
+        mEditText = new EditText(this) {
+            @Override
+            public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
+                InputConnection base = super.onCreateInputConnection(outAttrs);
+                if (base == null)
+                    return null;
+                return new InputConnectionWrapper(base, true) {
+                    @Override
+                    public boolean deleteSurroundingText(int beforeLength, int afterLength) {
+                        if (beforeLength > 0 && afterLength == 0) {
+                            for (int i = 0; i < beforeLength; i++)
+                                OnSpecialKey(KeyEvent.KEYCODE_DEL);
+                            resetSentinelBuffer();
+                            return true;
+                        }
+                        return super.deleteSurroundingText(beforeLength, afterLength);
+                    }
+
+                    @Override
+                    public boolean sendKeyEvent(KeyEvent event) {
+                        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                            int kc = event.getKeyCode();
+                            if (kc == KeyEvent.KEYCODE_DEL || kc == KeyEvent.KEYCODE_ENTER
+                                    || kc == KeyEvent.KEYCODE_NUMPAD_ENTER || kc == KeyEvent.KEYCODE_TAB) {
+                                OnSpecialKey(kc);
+                                resetSentinelBuffer();
+                                return true;
+                            }
+                        }
+                        return super.sendKeyEvent(event);
+                    }
+                };
+            }
+        };
         mEditText.setOnEditorActionListener(this);
         mEditText.addTextChangedListener(this);
         mEditText.setLayoutParams(new FrameLayout.LayoutParams(1, 1));
+        resetSentinelBuffer();
         layout.addView(mEditText);
 
         // The real surface is created by NativeActivity below this view.
@@ -87,6 +135,13 @@ public class MainActivity extends NativeActivity
         mView.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         layout.addView(mView);
+
+        // Register Android 13+ predictive back callback (enableOnBackInvokedCallback="true").
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            mBackCallback = this::OnBackPressed;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, mBackCallback);
+        }
 
         // Watch layout changes to compute the soft keyboard height.
         View root = getWindow().getDecorView().findViewById(android.R.id.content);
@@ -178,39 +233,62 @@ public class MainActivity extends NativeActivity
                     (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
             if (mgr == null)
                 return;
-            mEditText.setText("");
-            mEditText.setImeOptions(actionMap[Math.min(actionMap.length - 1, type >> 8)]);
+            resetSentinelBuffer();
+            int action = actionMap[Math.min(actionMap.length - 1, (type >> 8) & 0xff)];
+            if (action == EditorInfo.IME_ACTION_NONE && (type & 0xff) != 0)
+                action = EditorInfo.IME_ACTION_DONE;
+            mEditText.setImeOptions(action | EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
             mEditText.requestFocus();
             switch (type & 0xff) {
                 case 0:
                     mgr.hideSoftInputFromWindow(mEditText.getWindowToken(), 0);
                     break;
                 case 2: // number
-                    mEditText.setInputType(InputType.TYPE_CLASS_NUMBER);
+                    mEditText.setInputType(InputType.TYPE_CLASS_NUMBER
+                            | InputType.TYPE_NUMBER_FLAG_SIGNED);
                     mgr.showSoftInput(mEditText, InputMethodManager.SHOW_IMPLICIT);
                     break;
                 case 3: // decimal
-                    mEditText.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+                    mEditText.setInputType(InputType.TYPE_CLASS_NUMBER
+                            | InputType.TYPE_NUMBER_FLAG_DECIMAL
+                            | InputType.TYPE_NUMBER_FLAG_SIGNED);
                     mgr.showSoftInput(mEditText, InputMethodManager.SHOW_IMPLICIT);
                     break;
                 default:
                     mEditText.setInputType(InputType.TYPE_CLASS_TEXT
-                            | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+                            | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                            | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
                     mgr.showSoftInput(mEditText, InputMethodManager.SHOW_IMPLICIT);
                     break;
             }
+            resetSentinelBuffer();
         });
     }
 
-    // TextWatcher: forward every typed character to ImGui.
+    // TextWatcher: forward every typed character (and sentinel deletion as Backspace) to ImGui.
     @Override
     public void afterTextChanged(Editable s) {
-        String text = s.toString();
-        if (text.isEmpty())
+        if (mSelfChange)
             return;
-        for (int i = 0; i < text.length(); i++)
-            OnInputCharacter(text.charAt(i));
-        s.clear();
+        String text = s.toString();
+        if (text.isEmpty()) {
+            // User deleted the sentinel space -> Backspace
+            OnSpecialKey(KeyEvent.KEYCODE_DEL);
+            resetSentinelBuffer();
+            return;
+        }
+        int startIdx = text.startsWith(SENTINEL) ? SENTINEL.length() : 0;
+        if (!text.startsWith(SENTINEL)) {
+            OnSpecialKey(KeyEvent.KEYCODE_DEL);
+        }
+        for (int i = startIdx; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\n')
+                OnSpecialKey(KeyEvent.KEYCODE_ENTER);
+            else
+                OnInputCharacter(c);
+        }
+        resetSentinelBuffer();
     }
 
     @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -218,7 +296,30 @@ public class MainActivity extends NativeActivity
 
     @Override
     public boolean onEditorAction(android.widget.TextView v, int actionId, KeyEvent event) {
+        if (actionId == EditorInfo.IME_ACTION_DONE
+                || actionId == EditorInfo.IME_ACTION_GO
+                || actionId == EditorInfo.IME_ACTION_SEND
+                || actionId == EditorInfo.IME_ACTION_SEARCH
+                || actionId == EditorInfo.IME_ACTION_NEXT
+                || (event != null && event.getAction() == KeyEvent.ACTION_DOWN
+                    && event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
+            OnSpecialKey(KeyEvent.KEYCODE_ENTER);
+            InputMethodManager mgr =
+                    (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (mgr != null && actionId == EditorInfo.IME_ACTION_DONE)
+                mgr.hideSoftInputFromWindow(mEditText.getWindowToken(), 0);
+            return true;
+        }
         return false;
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && mBackCallback != null) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(mBackCallback);
+            mBackCallback = null;
+        }
+        super.onDestroy();
     }
 
     // --- Back gesture --------------------------------------------------------

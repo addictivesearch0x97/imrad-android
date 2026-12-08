@@ -1,5 +1,6 @@
 #include "ui_explorer.h"
 #include "ui_message_box.h"
+#include "platform.h"
 #include "utils.h"
 #include "stx.h"
 #include "imrad.h"
@@ -189,15 +190,31 @@ int ExplorerPathCallback(ImGuiInputTextCallbackData* data)
     return 0;
 }
 
-void ExplorerUI(const CppGen& codeGen, std::function<void(const std::string& fpath)> openFileFunc)
+void ExplorerUI(const CppGen& codeGen, std::function<void(const std::string& fpath)> openFileFunc, bool embedded)
 {
     explorerPath.reserve(1024); //ImGuiInputText_HistoryCallback doesn't allow buffer reallocation??
     if (explorerPath == "")
+    {
+#ifdef ANDROID
+        explorerPath = GetUserPath();
+#else
         explorerPath = u8string(fs::current_path());
+#endif
+    }
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 4, 4 });
-    ImGui::Begin("Explorer");
-    if (ImGui::IsWindowAppearing()) {
+    bool appearing = false;
+    if (!embedded)
+    {
+        ImGui::Begin("Explorer");
+        appearing = ImGui::IsWindowAppearing();
+    }
+    else
+    {
+        ImGui::BeginChild("##ExplorerEmbedded", { -1, -1 }, ImGuiChildFlags_AlwaysUseWindowPadding);
+        appearing = ImGui::IsWindowAppearing();
+    }
+    if (appearing) {
         ReloadExplorer(codeGen);
         showSuggestions = false;
         autocompleted = false;
@@ -407,6 +424,9 @@ void ExplorerUI(const CppGen& codeGen, std::function<void(const std::string& fpa
     float tableHeight = -ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.y;
     if (ImGui::BeginTable("files", 2, ImGuiTableFlags_Sortable | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY, { -1, tableHeight }))
     {
+#ifdef ANDROID
+        ImRad::ScrollWhenDragging(false);
+#endif
         ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("Modified", ImGuiTableColumnFlags_WidthFixed, 140);
         ImGui::TableSetupScrollFreeze(0, 1);
@@ -434,7 +454,7 @@ void ExplorerUI(const CppGen& codeGen, std::function<void(const std::string& fpa
                 source ? 0xff60a0d0 :
                 0xffa0a0a0
             );
-            ImGui::Selectable(entry.folder ? ICON_FA_FOLDER :
+            bool clickedRow = ImGui::Selectable(entry.folder ? ICON_FA_FOLDER :
                 entry.generated ? ICON_FA_DICE_D6 :
                 source ? ICON_FA_FILE_CODE :
                 ICON_FA_FILE,
@@ -445,8 +465,15 @@ void ExplorerUI(const CppGen& codeGen, std::function<void(const std::string& fpa
                     moveFocus = None;
                 ImGui::SetKeyboardFocusHere(-1);
             }
-            if (ImRad::IsItemDoubleClicked() ||
-                (ImGui::IsItemActive() && ImGui::IsKeyPressed(ImGuiKey_Enter)))
+            bool activateRow = ImRad::IsItemDoubleClicked() ||
+                (ImGui::IsItemActive() && ImGui::IsKeyPressed(ImGuiKey_Enter));
+#ifdef ANDROID
+            if (clickedRow)
+                activateRow = true;
+#else
+            (void)clickedRow;
+#endif
+            if (activateRow)
             {
                 if (entry.folder) {
                     explorerPath = entry.path;
@@ -483,6 +510,9 @@ void ExplorerUI(const CppGen& codeGen, std::function<void(const std::string& fpa
         ReloadExplorer(codeGen);
     ImGui::PopStyleColor(2);
 
-    ImGui::End();
+    if (!embedded)
+        ImGui::End();
+    else
+        ImGui::EndChild();
     ImGui::PopStyleVar();
 }

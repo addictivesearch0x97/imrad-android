@@ -101,6 +101,25 @@ std::string designFontName = "Roboto-Regular.ttf";
 float pgFontSize = 16;
 float designFontSize = 15;
 float zoomFactor = 1.f;
+float uiScaleFactor = 1.f;
+#ifdef ANDROID
+bool mobileLayout = true;
+bool enlargedTouchZones = true;
+#else
+bool mobileLayout = false;
+bool enlargedTouchZones = false;
+#endif
+enum MobilePanel
+{
+    MobilePanel_Canvas = 0,
+    MobilePanel_Widgets = 1,
+    MobilePanel_Hierarchy = 2,
+    MobilePanel_Properties = 3
+};
+int mobilePanel = MobilePanel_Canvas;
+int mobileHierarchySubTab = 0; // 0 = Hierarchy, 1 = Files
+int mobilePropertySubTab = 0;  // 0 = Properties, 1 = Events
+std::string savedIniFilename;
 UIContext ctx;
 std::unique_ptr<Widget> newNode;
 std::vector<File> fileTabs;
@@ -169,7 +188,7 @@ void DoCancelShutdown()
     // back to Run unconditionally.
 #endif
     programState = Run;
-    ImGui::GetIO().IniFilename = INI_FILE_NAME;
+    ImGui::GetIO().IniFilename = savedIniFilename.empty() ? INI_FILE_NAME : savedIniFilename.c_str();
 }
 
 void DoReloadFile()
@@ -777,6 +796,25 @@ void ShowCode()
 {
     if (activeTab < 0)
         return;
+#ifdef ANDROID
+    std::ostringstream fout;
+    fout << "// NOTE: Preview of generated Draw() method.\n"
+         << "// Save the file to write the complete .h/.cpp files.\n\n";
+    ctx.ind = "";
+    ctx.exportPreview = true;
+    const auto& file = fileTabs[activeTab];
+    auto* root = file.configs[file.activeConfig].rootNode.get();
+    root->Export(fout, ctx);
+    if (ctx.errors.size()) {
+        fout << "\n// Export finished with errors:\n";
+        for (const std::string& e : ctx.errors)
+            fout << "// " << e << "\n";
+    }
+    errorBox.title = "Code Preview";
+    errorBox.message = "Generated ImGui C++ code:";
+    errorBox.error = fout.str();
+    errorBox.OpenPopup();
+#else
     fs::path path = fs::temp_directory_path() / "imrad-preview.cpp";
     std::ofstream fout(path);
     fout << "// NOTE: This is just a preview of the Draw() method. To see the complete code\n"
@@ -794,6 +832,7 @@ void ShowCode()
     }
     fout.close();
     ShellExec(u8string(path));
+#endif
 }
 
 void NewWidget(const std::string& name)
@@ -814,6 +853,8 @@ void NewWidget(const std::string& name)
             ctx.selected = { ctx.root->children[0]->children[0].get() };
         }
         ctx.mode = UIContext::NormalSelection;
+        if (mobileLayout)
+            mobilePanel = MobilePanel_Canvas;
     }
     else if (name == "ContextMenu")
     {
@@ -832,6 +873,8 @@ void NewWidget(const std::string& name)
         ctx.root->children.insert(ctx.root->children.begin() + i, std::move(popup));
         ctx.mode = UIContext::NormalSelection;
         ctx.selected = { ctx.root->children[i]->children[0].get() };
+        if (mobileLayout)
+            mobilePanel = MobilePanel_Canvas;
     }
     else
     {
@@ -839,6 +882,8 @@ void NewWidget(const std::string& name)
         ctx.selected.clear();
         ctx.mode = UIContext::SnapInsert;
         newNode = Widget::Create(name, ctx);
+        if (mobileLayout)
+            mobilePanel = MobilePanel_Canvas;
     }
 }
 
@@ -996,11 +1041,25 @@ void LoadStyle()
     reloadStyle = false;
     auto& io = ImGui::GetIO();
     std::string stylePath = rootPath + "/style/";
-    float dpiScale = GetContentScale();
+    float hwDpiScale = GetContentScale();
+    float dpiScale = hwDpiScale * uiScaleFactor;
 
     //reload ImRAD UI first
     ImGui::GetStyle() = {};
     StyleColorsImRad();
+    if (enlargedTouchZones)
+    {
+        ImGuiStyle& st = ImGui::GetStyle();
+        st.TouchExtraPadding = { 4.f, 4.f };
+        st.ScrollbarSize = 16.f;
+        st.GrabMinSize = 16.f;
+        st.FramePadding = { 7.f, 5.f };
+        st.ItemSpacing = { 7.f, 5.f };
+    }
+    else
+    {
+        ImGui::GetStyle().TouchExtraPadding = { 0.f, 0.f };
+    }
     //debug: save imrad style
     /*auto imradclr = GetCtxColors("Light");
 #define RGB_STR(a) \
@@ -1030,6 +1089,10 @@ void LoadStyle()
     ImGui::GetStyle().ScaleAllSizes(dpiScale);
     ImRad::GetUserData().dpiScale = dpiScale;
     ImGui::GetStyle().FontScaleDpi = dpiScale;
+    if (enlargedTouchZones)
+    {
+        ImGui::GetCurrentContext()->WindowsBorderHoverPadding = std::max(4.f, 10.f * dpiScale);
+    }
 
     io.Fonts->Clear();
     ImGui::GetStyle().FontSizeBase = uiFontSize;
@@ -1131,7 +1194,7 @@ void LoadStyle()
             try {
                 auto it = stx::find_if(styleNames, [&](const auto& s) { return s.first == cfg.styleName; });
                 ImRad::LoadStyle(it->second, 1.f, &ctx.style, &fontMap, &extra);
-                ctx.style.FontScaleDpi = dpiScale;
+                ctx.style.FontScaleDpi = hwDpiScale;
 
                 ctx.defaultStyleFont = fontMap[""];
                 for (const auto& f : fontMap) {
@@ -1166,9 +1229,9 @@ void LoadStyle()
         }
 
         if (ctx.unit == "dp") {
-            ctx.style.FontScaleDpi = dpiScale;
+            ctx.style.FontScaleDpi = hwDpiScale;
             //ctx.style.FontSizeBase = designFontSize;
-            ctx.style.ScaleAllSizes(dpiScale);
+            ctx.style.ScaleAllSizes(hwDpiScale);
         }
     }
 }
@@ -1347,7 +1410,10 @@ void OpenSettings()
         "12", "14", "15", "16", "17", "18", "19", "20", "21", "22", "24", "26", "28", "32", "36"
     };
 
-    settingsDlg.dpiScale = std::to_string((int)(100 * ImRad::GetUserData().dpiScale)) + "%";
+    settingsDlg.dpiScale = std::to_string((int)std::round(100 * ImRad::GetUserData().dpiScale)) + "%";
+    settingsDlg.uiScalePercent = std::round(uiScaleFactor * 100.f);
+    settingsDlg.mobileLayout = mobileLayout;
+    settingsDlg.enlargedTouchZones = enlargedTouchZones;
     settingsDlg.fontNames = std::move(fontNames);
     settingsDlg.fontSizes = std::move(fontSizes);
     settingsDlg.uiFontName = uiFontName.substr(0, uiFontName.size() - 4);
@@ -1366,22 +1432,129 @@ void OpenSettings()
             pgFontSize = std::stof(settingsDlg.pgFontSize);
             designFontName = settingsDlg.designFontName + ".ttf";
             designFontSize = std::stof(settingsDlg.designFontSize);
+            uiScaleFactor = std::clamp(settingsDlg.uiScalePercent / 100.f, 0.5f, 2.0f);
+            mobileLayout = settingsDlg.mobileLayout;
+            enlargedTouchZones = settingsDlg.enlargedTouchZones;
 
-            ImGui::SaveIniSettingsToDisk(ImGui::GetIO().IniFilename);
+            if (ImGui::GetIO().IniFilename)
+                ImGui::SaveIniSettingsToDisk(ImGui::GetIO().IniFilename);
             reloadStyle = true;
         });
 }
 
 void DockspaceUI()
 {
-    // We are using the ImGuiWindowFlags_NoDocking flag to make the parent window not dockable into,
-    // because it would be confusing to have two docking targets within each others.
-    ImGuiWindowFlags window_flags = /*ImGuiWindowFlags_MenuBar |*/ ImGuiWindowFlags_NoDocking;
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     tbSize = ImGui::GetFontSize() + 2 * ImGui::GetStyle().FramePadding.y + 2 * ImGui::GetStyle().WindowPadding.y;
     tabSize = ImGui::GetFontSize() + 2 * ImGui::GetStyle().FramePadding.y - 1;
-    ImGui::SetNextWindowPos(viewport->Pos + ImVec2(0, tbSize));
-    ImGui::SetNextWindowSize(viewport->Size - ImVec2(0, tbSize));
+
+    if (mobileLayout)
+    {
+        float navBarH = tbSize;
+        ImGuiWindowFlags bgFlags = ImGuiWindowFlags_NoDocking
+            | ImGuiWindowFlags_NoTitleBar
+            | ImGuiWindowFlags_NoCollapse
+            | ImGuiWindowFlags_NoResize
+            | ImGuiWindowFlags_NoMove
+            | ImGuiWindowFlags_NoBringToFrontOnFocus
+            | ImGuiWindowFlags_NoNavFocus
+            | ImGuiWindowFlags_NoBackground
+            | ImGuiWindowFlags_NoSavedSettings;
+
+        ImVec2 workMin = viewport->WorkPos + ImVec2(0, tbSize);
+        ImVec2 workSize = viewport->WorkSize - ImVec2(0, tbSize + navBarH);
+        workSize.x = std::max(workSize.x, 10.f);
+        workSize.y = std::max(workSize.y, 10.f);
+
+        ctx.designAreaMin = workMin + ImVec2(0, tabSize);
+        ctx.designAreaMax = workMin + workSize;
+
+        ImGui::SetNextWindowPos(workMin);
+        ImGui::SetNextWindowSize(workSize);
+        ImGui::SetNextWindowViewport(viewport->ID);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+        ImGui::Begin("MobileCanvasHost", nullptr, bgFlags);
+        ImGui::PopStyleVar(3);
+
+        if (fileTabs.empty() && mobilePanel == MobilePanel_Canvas)
+        {
+            const float dp = ImRad::GetUserData().dpiScale;
+            float btnW = std::min(220.f * dp, workSize.x - 32.f * dp);
+            float btnH = ImGui::GetFrameHeight() * 1.3f;
+            float startX = workMin.x + (workSize.x - btnW) * 0.5f;
+            float startY = workMin.y + (workSize.y - btnH * 3.2f) * 0.5f;
+
+            ImGui::PushFont(nullptr, uiFontSize * 1.4f);
+            float titleW = ImGui::CalcTextSize("ImRAD").x;
+            ImGui::SetCursorScreenPos({ workMin.x + (workSize.x - titleW) * 0.5f, startY });
+            ImGui::TextUnformatted("ImRAD");
+            ImGui::PopFont();
+
+            ImGui::SetCursorScreenPos({ startX, startY + btnH * 1.1f });
+            if (ImGui::Button(ICON_FA_FILE "  Create New File", { btnW, btnH }))
+                NewFile();
+
+            ImGui::SetCursorScreenPos({ startX, startY + btnH * 2.3f });
+            if (ImGui::Button(ICON_FA_FOLDER_OPEN "  Open File", { btnW, btnH }))
+                RequestOpenFile();
+        }
+        else if (!fileTabs.empty() && mobilePanel == MobilePanel_Canvas)
+        {
+            float sp = ImGui::GetStyle().ItemSpacing.x;
+            ImGui::SetCursorScreenPos({
+                ctx.designAreaMin.x + sp,
+                ctx.designAreaMax.y - ImGui::GetFrameHeight() - sp
+                });
+            if (ctx.mode == UIContext::SnapInsert && activeButton != "")
+            {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.55f, 0.95f, 0.92f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
+                std::string placeMsg = std::string(ICON_FA_HAND_POINTER " Tap on window to place ") + activeButton + "  (" ICON_FA_XMARK " Cancel)";
+                if (ImGui::Button(placeMsg.c_str()))
+                {
+                    ctx.mode = UIContext::NormalSelection;
+                    activeButton = "";
+                }
+                ImGui::PopStyleColor(2);
+            }
+            else if (ctx.mode == UIContext::SnapMove)
+            {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.55f, 0.95f, 0.92f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
+                if (ImGui::Button(ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT " Drag/tap target snap zone  (" ICON_FA_XMARK " Cancel)"))
+                {
+                    ctx.mode = UIContext::NormalSelection;
+                }
+                ImGui::PopStyleColor(2);
+            }
+            else
+            {
+                std::string zlabel = "Zoom " + std::to_string((int)std::round(zoomFactor * 100.f)) + "%";
+                if (ImGui::Button(zlabel.c_str()))
+                {
+                    zoomFactor = 1.f;
+                    ctx.designPan = { 0, 0 };
+                }
+                if (ctx.designPan.x != 0.f || ctx.designPan.y != 0.f)
+                {
+                    ImGui::SameLine();
+                    if (ImGui::Button(ICON_FA_CROSSHAIRS " Center"))
+                        ctx.designPan = { 0, 0 };
+                }
+            }
+        }
+
+        ImGui::End();
+        return;
+    }
+
+    // We are using the ImGuiWindowFlags_NoDocking flag to make the parent window not dockable into,
+    // because it would be confusing to have two docking targets within each others.
+    ImGuiWindowFlags window_flags = /*ImGuiWindowFlags_MenuBar |*/ ImGuiWindowFlags_NoDocking;
+    ImGui::SetNextWindowPos(viewport->WorkPos + ImVec2(0, tbSize));
+    ImGui::SetNextWindowSize(viewport->WorkSize - ImVec2(0, tbSize));
     ImGui::SetNextWindowViewport(viewport->ID);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
@@ -1398,11 +1571,11 @@ void DockspaceUI()
     if (!ImGui::DockBuilderGetNode(dockspace_id)) //recreate only when there is no imgui.ini
     {
         ImGuiID root_id = ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_PassthruCentralNode | ImGuiDockNodeFlags_DockSpace);
-        ImGui::DockBuilderSetNodeSize(root_id, viewport->Size);
-        ImGuiID dock_id_right = ImGui::DockBuilderSplitNode(root_id, ImGuiDir_Right, 350.f / viewport->Size.x, nullptr, &root_id);
-        ImGuiID dock_id_left = ImGui::DockBuilderSplitNode(root_id, ImGuiDir_Left, 300.f / (viewport->Size.x - 350), nullptr, &root_id);
+        ImGui::DockBuilderSetNodeSize(root_id, viewport->WorkSize);
+        ImGuiID dock_id_right = ImGui::DockBuilderSplitNode(root_id, ImGuiDir_Right, 350.f / viewport->WorkSize.x, nullptr, &root_id);
+        ImGuiID dock_id_left = ImGui::DockBuilderSplitNode(root_id, ImGuiDir_Left, 300.f / (viewport->WorkSize.x - 350), nullptr, &root_id);
         ImGuiID dock_id_right1, dock_id_right2;
-        ImGui::DockBuilderSplitNode(dock_id_right, ImGuiDir_Up, 230.f / (viewport->Size.y - tbSize), &dock_id_right1, &dock_id_right2);
+        ImGui::DockBuilderSplitNode(dock_id_right, ImGuiDir_Up, 230.f / (viewport->WorkSize.y - tbSize), &dock_id_right1, &dock_id_right2);
         //float vh = viewport->Size.y - tbSize;
         //tabBar height depends on dpi so it shouldn't be saved in dockspace layout
         //ImGuiID dock_id_top = ImGui::DockBuilderSplitNode(root_id, ImGuiDir_Up, tabSize / vh, nullptr, &root_id);
@@ -1490,11 +1663,74 @@ void DockspaceUI()
     ImGui::End();
 }
 
+void WidgetsPaletteContent(bool showLabels)
+{
+    if (showLabels)
+    {
+        const float dp = ImRad::GetUserData().dpiScale;
+        const float tileH = std::max(ImGui::GetFrameHeight() * 1.35f, 32.f * dp);
+        const float minTileW = 130.f * dp;
+        float sp = ImGui::GetStyle().ItemSpacing.x;
+        int cols = std::max(1, (int)((ImGui::GetContentRegionAvail().x + sp) / (minTileW + sp)));
+
+        for (const auto& cat : tbButtons)
+        {
+            ImGui::SetNextItemOpen(true, ImGuiCond_Appearing);
+            if (ImGui::CollapsingHeader(cat.first.c_str()))
+            {
+                if (ImGui::BeginTable(("mcat_" + cat.first).c_str(), cols, ImGuiTableFlags_SizingStretchSame))
+                {
+                    for (const auto& tb : cat.second)
+                    {
+                        ImGui::TableNextColumn();
+                        std::string text = tb.name.empty()
+                            ? (std::string(tb.label) + "  Select")
+                            : (std::string(tb.label) + "  " + tb.name);
+                        bool isSel = (activeButton == tb.name && (tb.name != "" || ctx.mode == UIContext::NormalSelection));
+                        if (ImGui::Selectable(text.c_str(), isSel, 0, { -1, tileH }))
+                            NewWidget(tb.name);
+                    }
+                    ImGui::EndTable();
+                }
+                ImGui::Spacing();
+            }
+        }
+        return;
+    }
+
+    const float BTN_SIZE = ImGui::GetFontSize() * 1.8f;
+    float sp = ImGui::GetStyle().ItemSpacing.x;
+    int n = (int)std::max(1.f, ImGui::GetContentRegionAvail().x / (BTN_SIZE + sp));
+    ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, { 0.5f, 0.5f });
+    for (const auto& cat : tbButtons)
+    {
+        ImGui::SetNextItemOpen(true, ImGuiCond_Appearing);
+        if (ImGui::CollapsingHeader(cat.first.c_str()))
+        {
+            int rows = (stx::ssize(cat.second) + n - 1) / n;
+            float h = rows * BTN_SIZE + (rows - 1) * 5;
+            ImGui::BeginChild(("cat" + cat.first).c_str(), { 0, h }, ImGuiChildFlags_NavFlattened, 0);
+            ImGui::Columns(n, nullptr, false);
+            for (const auto& tb : cat.second)
+            {
+                if (ImGui::Selectable(tb.label.c_str(), activeButton == tb.name, 0, ImVec2(BTN_SIZE, BTN_SIZE)))
+                    NewWidget(tb.name);
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && tb.name != "")
+                    ImGui::SetTooltip("%s", tb.name.c_str());
+
+                ImGui::NextColumn();
+            }
+            ImGui::EndChild();
+        }
+    }
+    ImGui::PopStyleVar();
+}
+
 void ToolbarUI()
 {
     ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(viewport->Pos);
-    ImGui::SetNextWindowSize({ viewport->Size.x, tbSize });
+    ImGui::SetNextWindowPos(viewport->WorkPos);
+    ImGui::SetNextWindowSize({ viewport->WorkSize.x, tbSize });
     ImGui::SetNextWindowViewport(viewport->ID);
 
     ImGuiWindowFlags window_flags = 0
@@ -1506,11 +1742,20 @@ void ToolbarUI()
         | ImGuiWindowFlags_NoNavInputs
         | ImGuiWindowFlags_NoSavedSettings
         ;
+    if (mobileLayout)
+        window_flags |= ImGuiWindowFlags_HorizontalScrollbar;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
     //ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImGui::GetStyle().WindowPadding * 0.5f);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyleColorVec4(ImGuiCol_TitleBgActive));
+    if (mobileLayout)
+        ImRad::PushInvisibleScrollbar();
     ImGui::Begin("TOOLBAR", nullptr, window_flags);
+    if (mobileLayout)
+    {
+        ImRad::PopInvisibleScrollbar();
+        ImRad::ScrollWhenDragging(false);
+    }
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(2);
 
@@ -1542,11 +1787,11 @@ void ToolbarUI()
     ImGui::SameLine(0, 0);
     ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
     ImGui::SameLine(0, 0);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, { 2, ImGui::GetStyle().FramePadding.y });
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, { mobileLayout ? 6.f : 2.f, ImGui::GetStyle().FramePadding.y });
     if (ImGui::Button(ICON_FA_CARET_DOWN))
         ImGui::OpenPopup("SaveMenu");
     ImGui::PopStyleVar();
-    ImGui::SetNextWindowPos({ cx, ImGui::GetCursorPosY() });
+    ImGui::SetNextWindowPos({ viewport->WorkPos.x + cx, viewport->WorkPos.y + tbSize });
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, { 0, 10 });
     if (ImGui::BeginPopup("SaveMenu"))
     {
@@ -1562,12 +1807,15 @@ void ToolbarUI()
 
     ImGui::SameLine();
     ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
-    ImGui::SameLine();
-    ImGui::Text("Configuration:");
+    if (!mobileLayout)
+    {
+        ImGui::SameLine();
+        ImGui::Text("Configuration:");
+    }
     ImGui::BeginDisabled(activeTab < 0);
 
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(7 * ImGui::GetFontSize());
+    ImGui::SetNextItemWidth((mobileLayout ? 5.5f : 7.f) * ImGui::GetFontSize());
     auto* thisFile = activeTab >= 0 ? &fileTabs[activeTab] : nullptr;
     std::string cfgName;
     std::string cfgHint;
@@ -1671,13 +1919,77 @@ void ToolbarUI()
     ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
 
     ImGui::SameLine();
+    std::string scaleBtn = std::string(ICON_FA_MAGNIFYING_GLASS " ") + std::to_string((int)std::round(uiScaleFactor * 100.f)) + "%";
+    if (ImGui::Button(scaleBtn.c_str()))
+        ImGui::OpenPopup("QuickScalePopup");
+    ImGui::SetItemTooltip("%s", "UI Scale & Workspace Mode");
+
+    if (ImGui::BeginPopup("QuickScalePopup"))
+    {
+        const float dp = ImRad::GetUserData().dpiScale;
+        ImGui::TextUnformatted("UI Scale");
+        float pct = std::round(uiScaleFactor * 100.f);
+        bool changed = false;
+        if (ImGui::Button("-##qsDec", { 30*dp, 0 })) {
+            pct = std::clamp(std::round((pct - 10.f) / 5.f) * 5.f, 50.f, 200.f);
+            changed = true;
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(130*dp);
+        if (ImGui::SliderFloat("##qsSlider", &pct, 50.f, 200.f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp))
+            changed = true;
+        ImGui::SameLine();
+        if (ImGui::Button("+##qsInc", { 30*dp, 0 })) {
+            pct = std::clamp(std::round((pct + 10.f) / 5.f) * 5.f, 50.f, 200.f);
+            changed = true;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("100%##qsRst")) {
+            pct = 100.f;
+            changed = true;
+        }
+        if (changed) {
+            uiScaleFactor = std::clamp(pct / 100.f, 0.5f, 2.0f);
+            reloadStyle = true;
+            if (ImGui::GetIO().IniFilename)
+                ImGui::SaveIniSettingsToDisk(ImGui::GetIO().IniFilename);
+        }
+        ImGui::Separator();
+        if (ImGui::Checkbox("Mobile Workspace", &mobileLayout)) {
+            if (ImGui::GetIO().IniFilename)
+                ImGui::SaveIniSettingsToDisk(ImGui::GetIO().IniFilename);
+        }
+        if (ImGui::Checkbox("Enlarged Touch Zones", &enlargedTouchZones)) {
+            reloadStyle = true;
+            if (ImGui::GetIO().IniFilename)
+                ImGui::SaveIniSettingsToDisk(ImGui::GetIO().IniFilename);
+        }
+        ImGui::Separator();
+        ImGui::Text("Canvas Zoom: %d%%", (int)std::round(zoomFactor * 100.f));
+        if (ImGui::Button("Zoom -"))
+            zoomFactor = std::max(0.35f, zoomFactor / 1.2f);
+        ImGui::SameLine();
+        if (ImGui::Button("100%##czRst")) {
+            zoomFactor = 1.f;
+            ctx.designPan = { 0, 0 };
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Zoom +"))
+            zoomFactor = std::min(3.5f, zoomFactor * 1.2f);
+        ImGui::EndPopup();
+    }
+
+    ImGui::SameLine();
     if (ImGui::Button(ICON_FA_GEAR))
         OpenSettings();
     ImGui::SetItemTooltip("%s", "Settings");
 
-    ImGui::SameLine();
-    float defHeight = ImGui::GetFrameHeightWithSpacing();
-    ImGui::Dummy(ImGui::CalcItemSize({ -defHeight, 1 }, 0, 0));
+    if (!mobileLayout)
+    {
+        ImGui::SameLine();
+        float defHeight = ImGui::GetFrameHeightWithSpacing();
+        ImGui::Dummy(ImGui::CalcItemSize({ -defHeight, 1 }, 0, 0));
+    }
     ImGui::SameLine();
     if (ImGui::Button(ICON_FA_CIRCLE_INFO))
     {
@@ -1687,42 +1999,22 @@ void ToolbarUI()
     //ImGui::PopStyleVar();
     ImGui::End();
 
-    //Widgets palette
-    const float BTN_SIZE = ImGui::GetFontSize() * 1.8f;
-    float sp = ImGui::GetStyle().ItemSpacing.x;
-    ImGui::SetNextWindowPos({ viewport->Size.x - 520, 100 }, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize({ 140, 260 }, ImGuiCond_FirstUseEver);
-    ImGui::Begin("Widgets", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar);
-    int n = (int)std::max(1.f, ImGui::GetContentRegionAvail().x / (BTN_SIZE + sp));
-    ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, { 0.5f, 0.5f });
-    //ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImGui::GetStyle().ItemSpacing);
-    for (const auto& cat : tbButtons)
+    if (!mobileLayout)
     {
-        ImGui::SetNextItemOpen(true, ImGuiCond_Appearing);
-        if (ImGui::CollapsingHeader(cat.first.c_str()))
-        {
-            int rows = (stx::ssize(cat.second) + n - 1) / n;
-            float h = rows * BTN_SIZE + (rows - 1) * 5;
-            ImGui::BeginChild(("cat" + cat.first).c_str(), { 0, h }, ImGuiChildFlags_NavFlattened, 0);
-            ImGui::Columns(n, nullptr, false);
-            for (const auto& tb : cat.second)
-            {
-                if (ImGui::Selectable(tb.label.c_str(), activeButton == tb.name, 0, ImVec2(BTN_SIZE, BTN_SIZE)))
-                    NewWidget(tb.name);
-                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && tb.name != "")
-                    ImGui::SetTooltip("%s", tb.name.c_str());
-
-                ImGui::NextColumn();
-            }
-            ImGui::EndChild();
-        }
+        //Widgets palette
+        ImGui::SetNextWindowPos({ viewport->WorkPos.x + viewport->WorkSize.x - 520, viewport->WorkPos.y + 100 }, ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize({ 140, 260 }, ImGuiCond_FirstUseEver);
+        ImGui::Begin("Widgets", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar);
+        WidgetsPaletteContent(false);
+        ImGui::End();
     }
-    ImGui::PopStyleVar();
-    ImGui::End();
 }
 
 void TabsUI()
 {
+    if (mobileLayout && mobilePanel != MobilePanel_Canvas)
+        return;
+
     ImGuiWindowFlags window_flags = 0
         | ImGuiWindowFlags_NoDocking
         | ImGuiWindowFlags_NoTitleBar
@@ -1741,7 +2033,10 @@ void TabsUI()
     ImGui::Begin("FileTabs", 0, window_flags);
     ImGui::PopStyleVar(4);
     ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-    if (ImGui::BeginTabBar(".Tabs", ImGuiTabBarFlags_NoTabListScrollingButtons | ImGuiTabBarFlags_Reorderable))
+    ImGuiTabBarFlags tbFlags = ImGuiTabBarFlags_Reorderable | ImGuiTabBarFlags_FittingPolicyScroll;
+    if (!mobileLayout)
+        tbFlags |= ImGuiTabBarFlags_NoTabListScrollingButtons;
+    if (ImGui::BeginTabBar(".Tabs", tbFlags))
     {
         //ImGui::PopStyleVar();
         int untitled = 0;
@@ -1820,9 +2115,15 @@ void TabsUI()
 
 void HierarchyUI()
 {
+    if (mobileLayout)
+        return;
+
     //ImGui::PushFont(ctx.defaultFont); icons are FA
     ImGui::PushStyleVarX(ImGuiStyleVar_WindowPadding, 0);
     ImGui::Begin("Hierarchy");
+#ifdef ANDROID
+    ImRad::ScrollWhenDragging(false);
+#endif
     if (activeTab >= 0) {
         const auto& file = fileTabs[activeTab];
         const auto& cfg = file.configs[file.activeConfig];
@@ -1835,6 +2136,9 @@ void HierarchyUI()
 
 void ExplorerUI()
 {
+    if (mobileLayout)
+        return;
+
     ExplorerUI(*ctx.codeGen, [](const std::string& fpath) {
         DoOpenFile(fpath);
     });
@@ -1957,10 +2261,12 @@ void PropertyRowsUI(bool pr)
             keyPressed = '.';
     }
 
-    //set tighter padding of inputs and tree arrows
+    //set tighter padding of inputs and tree arrows (less tight in touch mode)
     ImVec2 framePad = ImGui::GetStyle().FramePadding;
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, { framePad.x * 0.5f, framePad.y * 0.5f });
-    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, { 2, 2 }); // ensure checkbox is not overdrawn by input navbox above
+    float padRatio = enlargedTouchZones ? 0.85f : 0.5f;
+    float cellPad = enlargedTouchZones ? std::max(3.f, 3.f * ImRad::GetUserData().dpiScale) : 2.f;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, { framePad.x * padRatio, framePad.y * padRatio });
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, { cellPad, cellPad }); // ensure checkbox is not overdrawn by input navbox above
     float sideWidth = ImGui::GetFontSize();// +ImGui::GetStyle().CellFrame.x;
     ImVec4 sideColor = ImGui::GetStyleColorVec4(ImGuiCol_TableBorderLight);
     //header
@@ -2001,6 +2307,9 @@ void PropertyRowsUI(bool pr)
     ImGuiTableFlags flags = ImGuiTableFlags_BordersOuter | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY;
     if (ImGui::BeginTable(pr ? "pg" : "pge", 2, flags))
     {
+#ifdef ANDROID
+        ImRad::ScrollWhenDragging(false);
+#endif
         ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
         ImGui::PushItemFlag(ImGuiItemFlags_NoNav, false); //Pop+Push doesn't work here
@@ -2154,6 +2463,9 @@ void PropertyRowsUI(bool pr)
 
 void PropertyUI()
 {
+    if (mobileLayout)
+        return;
+
     ImGui::PushStyleColor(ImGuiCol_TableBorderLight, 0xffe5e5e5);
     ImGui::PushStyleColor(ImGuiCol_TableBorderStrong, 0xfffafafa);
     ImVec4 clr = ImGui::GetStyleColorVec4(ImGuiCol_Button);
@@ -2217,6 +2529,8 @@ void PopupUI()
 void Draw()
 {
     if (reloadStyle) //eliminates flicker
+        return;
+    if (mobileLayout && mobilePanel != MobilePanel_Canvas)
         return;
     if (activeTab < 0)
         return;
@@ -2346,6 +2660,339 @@ RemoveSelected()
     }
 
     return remove;
+}
+
+void CopySelectedToClipboard()
+{
+    if (activeTab < 0 || ctx.selected.empty())
+        return;
+    auto& rootNode = fileTabs[activeTab].configs[fileTabs[activeTab].activeConfig].rootNode;
+    if (!rootNode || ctx.selected[0] == rootNode.get())
+        return;
+    clipboard.clear();
+    bool tmp = ctx.createVars;
+    ctx.createVars = false;
+    auto sortedSel = SortSelection(ctx.selected);
+    for (UINode* node : sortedSel)
+    {
+        if (auto* wdg = dynamic_cast<Widget*>(node))
+            clipboard.push_back(wdg->Clone(ctx));
+    }
+    ctx.createVars = tmp;
+}
+
+void DuplicateSelectedWidget()
+{
+    if (activeTab < 0 || ctx.selected.size() != 1)
+        return;
+    auto& file = fileTabs[activeTab];
+    auto& rootNode = file.configs[file.activeConfig].rootNode;
+    if (!rootNode || ctx.selected[0] == rootNode.get())
+        return;
+    auto pinfo = rootNode->FindChild(ctx.selected[0]);
+    if (!pinfo)
+        return;
+    auto* wdg = dynamic_cast<Widget*>(ctx.selected[0]);
+    if (!wdg)
+        return;
+    auto clone = wdg->Clone(ctx);
+    UINode* clonePtr = clone.get();
+    pinfo->first->children.insert(pinfo->first->children.begin() + pinfo->second + 1, std::move(clone));
+    ctx.selected = { clonePtr };
+    file.modified = true;
+}
+
+void MoveSelectedSibling(int dir)
+{
+    if (activeTab < 0 || ctx.selected.size() != 1)
+        return;
+    auto& file = fileTabs[activeTab];
+    auto& rootNode = file.configs[file.activeConfig].rootNode;
+    if (!rootNode || ctx.selected[0] == rootNode.get())
+        return;
+    auto pos = rootNode->FindChild(ctx.selected[0]);
+    if (!pos)
+        return;
+    UINode* parent = pos->first;
+    size_t idx = pos->second;
+    if (dir < 0 && idx > 0)
+    {
+        std::swap(parent->children[idx], parent->children[idx - 1]);
+        file.modified = true;
+    }
+    else if (dir > 0 && idx + 1 < parent->children.size())
+    {
+        std::swap(parent->children[idx], parent->children[idx + 1]);
+        file.modified = true;
+    }
+}
+
+void MobilePanelsUI()
+{
+    if (!mobileLayout)
+        return;
+
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    float navBarH = tbSize;
+    ImVec2 workMin = viewport->WorkPos + ImVec2(0, tbSize);
+    ImVec2 workSize = viewport->WorkSize - ImVec2(0, tbSize + navBarH);
+    workSize.x = std::max(workSize.x, 10.f);
+    workSize.y = std::max(workSize.y, 10.f);
+
+    // 1. Active Full-Area Mobile Panel (when not on Canvas)
+    if (mobilePanel != MobilePanel_Canvas)
+    {
+        ImGuiWindowFlags panelFlags = ImGuiWindowFlags_NoDocking
+            | ImGuiWindowFlags_NoTitleBar
+            | ImGuiWindowFlags_NoCollapse
+            | ImGuiWindowFlags_NoResize
+            | ImGuiWindowFlags_NoMove
+            | ImGuiWindowFlags_NoSavedSettings;
+
+        ImGui::SetNextWindowPos(workMin);
+        ImGui::SetNextWindowSize(workSize);
+        ImGui::SetNextWindowViewport(viewport->ID);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+
+        if (mobilePanel == MobilePanel_Widgets)
+        {
+            ImGui::Begin("MobileWidgetsPanel", nullptr, panelFlags);
+#ifdef ANDROID
+            ImRad::ScrollWhenDragging(false);
+#endif
+            ImGui::TextDisabled(ICON_FA_HAND_POINTER " Tap a widget below, then tap inside your window on Canvas:");
+            ImGui::Spacing();
+            WidgetsPaletteContent(true);
+            ImGui::End();
+        }
+        else if (mobilePanel == MobilePanel_Hierarchy)
+        {
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 4, 4 });
+            ImGui::Begin("MobileHierarchyPanel", nullptr, panelFlags);
+            float segW = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(mobileHierarchySubTab == 0 ? ImGuiCol_HeaderActive : ImGuiCol_Button));
+            if (ImGui::Button(ICON_FA_SITEMAP "  Widget Tree", { segW, 0 }))
+                mobileHierarchySubTab = 0;
+            ImGui::PopStyleColor();
+            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(mobileHierarchySubTab == 1 ? ImGuiCol_HeaderActive : ImGuiCol_Button));
+            if (ImGui::Button(ICON_FA_FOLDER_OPEN "  Files", { segW, 0 }))
+                mobileHierarchySubTab = 1;
+            ImGui::PopStyleColor();
+            ImGui::Separator();
+
+            if (mobileHierarchySubTab == 0)
+            {
+                if (ImGui::BeginChild("##MobileTreeScroll", { -1, -1 }))
+                {
+#ifdef ANDROID
+                    ImRad::ScrollWhenDragging(false);
+#endif
+                    if (activeTab >= 0) {
+                        const auto& file = fileTabs[activeTab];
+                        const auto& cfg = file.configs[file.activeConfig];
+                        if (cfg.rootNode)
+                            cfg.rootNode->TreeUI(ctx);
+                    }
+                    else {
+                        ImGui::Spacing();
+                        ImGui::TextDisabled("No file open.");
+                    }
+                }
+                ImGui::EndChild();
+            }
+            else
+            {
+                ExplorerUI(*ctx.codeGen, [](const std::string& fpath) {
+                    DoOpenFile(fpath);
+                    mobilePanel = MobilePanel_Canvas;
+                }, true);
+            }
+            ImGui::End();
+            ImGui::PopStyleVar();
+        }
+        else if (mobilePanel == MobilePanel_Properties)
+        {
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 0, 0 });
+            ImGui::Begin("MobilePropertiesPanel", nullptr, panelFlags);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 4, 4 });
+            if (ImGui::BeginChild("##PropSubBar", { -1, ImGui::GetFrameHeight() + 8 }, ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar))
+            {
+                float segW = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+                ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(mobilePropertySubTab == 0 ? ImGuiCol_HeaderActive : ImGuiCol_Button));
+                if (ImGui::Button(ICON_FA_SLIDERS "  Properties", { segW, 0 }))
+                    mobilePropertySubTab = 0;
+                ImGui::PopStyleColor();
+                ImGui::SameLine();
+                ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(mobilePropertySubTab == 1 ? ImGuiCol_HeaderActive : ImGuiCol_Button));
+                if (ImGui::Button(ICON_FA_BOLT "  Events", { segW, 0 }))
+                    mobilePropertySubTab = 1;
+                ImGui::PopStyleColor();
+            }
+            ImGui::EndChild();
+            ImGui::PopStyleVar();
+
+            ImGui::PushStyleColor(ImGuiCol_TableBorderLight, 0xffe5e5e5);
+            ImGui::PushStyleColor(ImGuiCol_TableBorderStrong, 0xfffafafa);
+            ImVec4 clr = ImGui::GetStyleColorVec4(ImGuiCol_Button);
+            clr.w *= 0.5f;
+            ImGui::PushStyleColor(ImGuiCol_Button, clr);
+
+            if (ImGui::BeginChild("##PropRowsBody", { -1, -1 }))
+            {
+                PropertyRowsUI(mobilePropertySubTab == 0 ? 1 : 0);
+            }
+            ImGui::EndChild();
+
+            ImGui::PopStyleColor(3);
+            ImGui::End();
+            ImGui::PopStyleVar();
+        }
+
+        ImGui::PopStyleVar(2);
+    }
+
+    // 2. Floating Quick Action Bar on Canvas when widget(s) selected
+    if (mobilePanel == MobilePanel_Canvas && activeTab >= 0 && !ctx.selected.empty() &&
+        ctx.mode == UIContext::NormalSelection)
+    {
+        auto& file = fileTabs[activeTab];
+        auto* rootNode = file.configs[file.activeConfig].rootNode.get();
+        bool isRoot = (ctx.selected.size() == 1 && ctx.selected[0] == rootNode);
+        auto* selWdg = !isRoot && ctx.selected.size() == 1 ? dynamic_cast<Widget*>(ctx.selected[0]) : nullptr;
+
+        const float dp = ImRad::GetUserData().dpiScale;
+        ImVec2 barPos = {
+            ctx.designAreaMax.x - 8.f * dp,
+            ctx.designAreaMax.y - 8.f * dp
+        };
+        ImGui::SetNextWindowPos(barPos, ImGuiCond_Always, { 1.f, 1.f });
+        ImGui::SetNextWindowBgAlpha(0.94f);
+        ImGuiWindowFlags qFlags = ImGuiWindowFlags_NoDocking
+            | ImGuiWindowFlags_NoTitleBar
+            | ImGuiWindowFlags_AlwaysAutoResize
+            | ImGuiWindowFlags_NoSavedSettings
+            | ImGuiWindowFlags_NoFocusOnAppearing
+            | ImGuiWindowFlags_NoNav;
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.f * dp);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 6.f * dp, 4.f * dp });
+        if (ImGui::Begin("##MobileQuickActions", nullptr, qFlags))
+        {
+            if (ImGui::Button(ICON_FA_SLIDERS " Props"))
+                mobilePanel = MobilePanel_Properties;
+
+            if (!isRoot)
+            {
+                ImGui::SameLine();
+                if (selWdg && (selWdg->Behavior() & UINode::SnapSides))
+                {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(selWdg->sameLine ? ImGuiCol_HeaderActive : ImGuiCol_Button));
+                    if (ImGui::Button(ICON_FA_ELLIPSIS))
+                    {
+                        selWdg->sameLine = !selWdg->sameLine;
+                        if (!selWdg->sameLine && !selWdg->spacing)
+                            selWdg->spacing = 1;
+                        file.modified = true;
+                    }
+                    ImGui::PopStyleColor();
+                    ImGui::SetItemTooltip("%s", "Toggle SameLine");
+                    ImGui::SameLine();
+                }
+                if (ctx.selected.size() == 1)
+                {
+                    if (ImGui::Button(ICON_FA_ARROW_UP))
+                        MoveSelectedSibling(-1);
+                    ImGui::SameLine();
+                    if (ImGui::Button(ICON_FA_ARROW_DOWN))
+                        MoveSelectedSibling(1);
+                    ImGui::SameLine();
+                    if (ImGui::Button(ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT))
+                        ctx.mode = UIContext::SnapMove;
+                    ImGui::SameLine();
+                    if (ImGui::Button(ICON_FA_CLONE))
+                        DuplicateSelectedWidget();
+                    ImGui::SameLine();
+                }
+                if (ImGui::Button(ICON_FA_COPY))
+                    CopySelectedToClipboard();
+                if (!clipboard.empty())
+                {
+                    ImGui::SameLine();
+                    if (ImGui::Button(ICON_FA_PASTE))
+                    {
+                        activeButton = "";
+                        ctx.mode = UIContext::SnapInsert;
+                        ctx.selected = {};
+                    }
+                }
+                ImGui::SameLine();
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.15f, 0.15f, 1.f));
+                if (ImGui::Button(ICON_FA_TRASH_CAN))
+                    RemoveSelected();
+                ImGui::PopStyleColor();
+            }
+            else if (!clipboard.empty())
+            {
+                ImGui::SameLine();
+                if (ImGui::Button(ICON_FA_PASTE " Paste"))
+                {
+                    activeButton = "";
+                    ctx.mode = UIContext::SnapInsert;
+                    ctx.selected = {};
+                }
+            }
+        }
+        ImGui::End();
+        ImGui::PopStyleVar(2);
+    }
+
+    // 3. Bottom Navigation Switcher Bar
+    ImGui::SetNextWindowPos({ viewport->WorkPos.x, viewport->WorkPos.y + viewport->WorkSize.y - navBarH });
+    ImGui::SetNextWindowSize({ viewport->WorkSize.x, navBarH });
+    ImGui::SetNextWindowViewport(viewport->ID);
+    ImGuiWindowFlags navFlags = ImGuiWindowFlags_NoDocking
+        | ImGuiWindowFlags_NoTitleBar
+        | ImGuiWindowFlags_NoResize
+        | ImGuiWindowFlags_NoMove
+        | ImGuiWindowFlags_NoScrollbar
+        | ImGuiWindowFlags_NoNavInputs
+        | ImGuiWindowFlags_NoSavedSettings;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 4.f, ImGui::GetStyle().WindowPadding.y * 0.6f });
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyleColorVec4(ImGuiCol_TitleBgActive));
+    ImGui::Begin("MobileBottomNav", nullptr, navFlags);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(3);
+
+    const bool narrow = viewport->WorkSize.x < 420.f * ImRad::GetUserData().dpiScale;
+    const char* labels[4] = {
+        narrow ? ICON_FA_OBJECT_GROUP " Canvas" : ICON_FA_OBJECT_GROUP "  Canvas",
+        narrow ? ICON_FA_SHAPES " +Add" : ICON_FA_SHAPES "  Widgets",
+        narrow ? ICON_FA_SITEMAP " Tree" : ICON_FA_SITEMAP "  Tree / Files",
+        narrow ? ICON_FA_SLIDERS " Props" : ICON_FA_SLIDERS "  Properties"
+    };
+    float sp = ImGui::GetStyle().ItemSpacing.x;
+    float btnW = (ImGui::GetContentRegionAvail().x - sp * 3.f) / 4.f;
+    float btnH = ImGui::GetContentRegionAvail().y;
+    for (int i = 0; i < 4; ++i)
+    {
+        if (i > 0)
+            ImGui::SameLine();
+        bool active = (mobilePanel == i);
+        ImGui::PushStyleColor(ImGuiCol_Button,
+            active ? ImVec4(0.24f, 0.56f, 0.95f, 0.90f) : ImVec4(0.f, 0.f, 0.f, 0.f));
+        ImGui::PushStyleColor(ImGuiCol_Text,
+            active ? ImVec4(1.f, 1.f, 1.f, 1.f) : ImGui::GetStyleColorVec4(ImGuiCol_Text));
+        if (ImGui::Button(labels[i], { btnW, btnH }))
+        {
+            mobilePanel = i;
+        }
+        ImGui::PopStyleColor(2);
+    }
+
+    ImGui::End();
 }
 
 void CheckVersion()
@@ -2869,6 +3516,12 @@ void AddINIHandler()
                     designFontName = line + 15;
                 else if (!strncmp(line, "DesignFontSize=", 15))
                     designFontSize = (float)std::atof(line + 15);
+                else if (!strncmp(line, "UIScale=", 8))
+                    uiScaleFactor = std::clamp((float)std::atof(line + 8), 0.5f, 2.0f);
+                else if (!strncmp(line, "MobileLayout=", 13))
+                    mobileLayout = std::atoi(line + 13) != 0;
+                else if (!strncmp(line, "EnlargedTouchZones=", 19))
+                    enlargedTouchZones = std::atoi(line + 19) != 0;
             }
         };
     ini_handler.ApplyAllFn = nullptr;
@@ -2907,6 +3560,9 @@ void AddINIHandler()
             buf->appendf("PgFontSize=%f\n", pgFontSize);
             buf->appendf("DesignFontName=%s\n", designFontName.c_str());
             buf->appendf("DesignFontSize=%f\n", designFontSize);
+            buf->appendf("UIScale=%f\n", uiScaleFactor);
+            buf->appendf("MobileLayout=%d\n", mobileLayout ? 1 : 0);
+            buf->appendf("EnlargedTouchZones=%d\n", enlargedTouchZones ? 1 : 0);
             buf->append("\n");
         };
     ImGui::GetCurrentContext()->SettingsHandlers.push_back(ini_handler);
@@ -2928,12 +3584,21 @@ void GLFWContentScaleCallback(GLFWwindow*, float, float)
 
 void InitEditorCore()
 {
-    ImGui::GetIO().IniFilename = INI_FILE_NAME;
+    if (ImGui::GetIO().IniFilename && ImGui::GetIO().IniFilename[0])
+        savedIniFilename = ImGui::GetIO().IniFilename;
+    else
+    {
+        savedIniFilename = INI_FILE_NAME;
+        ImGui::GetIO().IniFilename = savedIniFilename.c_str();
+    }
     AddINIHandler();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;     // Enable Keyboard Controls
     //io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;      // Enable Gamepad Controls
+#ifdef ANDROID
+    io.ConfigFlags |= ImGuiConfigFlags_IsTouchScreen;
+#endif
 
     ctx.dashTexId = ImRad::LoadTextureFromFile(
         (rootPath + "/style/dash.png").c_str(), false, false, true, true).id;
@@ -2970,9 +3635,15 @@ void EditorFrame(bool focused)
     HierarchyUI();
     ExplorerUI();
     PropertyUI();
+    MobilePanelsUI();
     PopupUI();
     Work();
     Draw(); //last
+
+    // Ensure any active ImGui text input opens the Android soft keyboard even if
+    // the widget didn't explicitly assign ImRad::GetUserData().imeType.
+    if (ImGui::GetIO().WantTextInput && ImRad::GetUserData().imeType == ImRad::ImeNone)
+        ImRad::GetUserData().imeType = ImRad::ImeText;
 }
 
 // Returns true while the editor still has work to do. When it returns false
@@ -3007,8 +3678,73 @@ void EditorRequestShutdown()
     programState = Shutdown;
     ctx.mode = UIContext::NormalSelection;
     //save state before files close
-    ImGui::SaveIniSettingsToDisk(ImGui::GetIO().IniFilename);
+    if (ImGui::GetIO().IniFilename)
+        ImGui::SaveIniSettingsToDisk(ImGui::GetIO().IniFilename);
     ImGui::GetIO().IniFilename = nullptr;
+}
+
+bool EditorHandleBack()
+{
+    ImGuiContext* g = ImGui::GetCurrentContext();
+    if (!g)
+        return false;
+
+    if (fileBrowser.IsOpen())
+    {
+        fileBrowser.Close();
+        return true;
+    }
+    if (g->OpenPopupStack.Size > 0)
+    {
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+        return true;
+    }
+    if (ctx.mode != UIContext::NormalSelection)
+    {
+        ctx.mode = UIContext::NormalSelection;
+        activeButton = "";
+        return true;
+    }
+    if (mobileLayout && mobilePanel != MobilePanel_Canvas)
+    {
+        mobilePanel = MobilePanel_Canvas;
+        return true;
+    }
+    return false;
+}
+
+bool EditorIsPointInDesignCanvas(float x, float y)
+{
+    ImGuiContext* g = ImGui::GetCurrentContext();
+    if (!g)
+        return false;
+    if (g->OpenPopupStack.Size > 0 || fileBrowser.IsOpen())
+        return false;
+    if (mobileLayout && mobilePanel != MobilePanel_Canvas)
+        return false;
+    return x >= ctx.designAreaMin.x && x <= ctx.designAreaMax.x &&
+           y >= ctx.designAreaMin.y && y <= ctx.designAreaMax.y;
+}
+
+void EditorApplyCanvasGesture(float panDx, float panDy, float zoomMultiplier, float centerX, float centerY)
+{
+    ctx.mode = UIContext::NormalSelection;
+    ctx.beingResized = false;
+
+    float oldZoom = zoomFactor;
+    float newZoom = std::clamp(oldZoom * zoomMultiplier, 0.35f, 3.5f);
+    float actualMult = (oldZoom > 0.f) ? (newZoom / oldZoom) : 1.f;
+
+    ImVec2 baseOrigin = ctx.designAreaMin + ImVec2{ 20.f, 20.f };
+    ImVec2 winOrigin = baseOrigin + ctx.designPan;
+    ImVec2 center = { centerX, centerY };
+
+    // Anchor zoom around the pinch center so the point under the fingers stays fixed,
+    // then apply two-finger translation delta.
+    ImVec2 newWinOrigin = center - (center - winOrigin) * actualMult + ImVec2{ panDx, panDy };
+    ctx.designPan = newWinOrigin - baseOrigin;
+    zoomFactor = newZoom;
 }
 
 #ifndef ANDROID

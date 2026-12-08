@@ -112,7 +112,7 @@ void TopWindow::Draw(UIContext& ctx)
         ImRad::PushInvisibleScrollbar();
 
     ImGui::SetNextWindowScroll({ 0, 0 }); //click on a child causes scrolling which doesn't go back
-    ImGui::SetNextWindowPos(ctx.designAreaMin + ImVec2{ 20, 20 }); // , ImGuiCond_Always, { 0.5, 0.5 });
+    ImGui::SetNextWindowPos(ctx.designAreaMin + ImVec2{ 20, 20 } + ctx.designPan); // , ImGuiCond_Always, { 0.5, 0.5 });
 
     if (kind == MainWindow_GLFW && placement == Maximize)
     {
@@ -131,11 +131,18 @@ void TopWindow::Draw(UIContext& ctx)
         float h = size_y.eval_px(ImGuiAxis_Y, ctx);
         if (!h)
             h = 480;
-        ImGui::SetNextWindowSize({ w, h });
+        if (!ctx.beingResized)
+            ImGui::SetNextWindowSize({ w, h });
         w = minSize_x.eval_px(ImGuiAxis_X, ctx);
         h = minSize_y.eval_px(ImGuiAxis_Y, ctx);
         ImGui::SetNextWindowSizeConstraints({ w, h }, { FLT_MAX, FLT_MAX });
     }
+
+#ifdef ANDROID
+    ImGuiContext* g_ctx = ImGui::GetCurrentContext();
+    const float prevBorderHoverPad = g_ctx->WindowsBorderHoverPadding;
+    g_ctx->WindowsBorderHoverPadding = std::max(prevBorderHoverPad, 12.f * ImRad::GetUserData().dpiScale);
+#endif
 
     if (ctx.showUntranslated && !IsTranslated())
         ImGui::PushStyleColor(ImGuiCol_Text, ctx.colors[UIContext::Color::DrawArgs]);
@@ -144,6 +151,10 @@ void TopWindow::Draw(UIContext& ctx)
 
     bool tmp;
     ImGui::Begin(cap.c_str(), &tmp, fl);
+
+#ifdef ANDROID
+    g_ctx->WindowsBorderHoverPadding = prevBorderHoverPad;
+#endif
 
     if (ctx.showUntranslated && !IsTranslated())
         ImGui::PopStyleColor();
@@ -157,6 +168,20 @@ void TopWindow::Draw(UIContext& ctx)
         if (ImGui::GetActiveID() == ImGui::GetWindowResizeCornerID(ctx.rootWin, i) ||
             ImGui::GetActiveID() == ImGui::GetWindowResizeBorderID(ctx.rootWin, (ImGuiDir)i))
             ctx.beingResized = true;
+    }
+    if (ctx.beingResized && !(fl & ImGuiWindowFlags_AlwaysAutoResize) &&
+        !(kind == MainWindow_GLFW && placement == Maximize))
+    {
+        float dp = ImRad::GetUserData().dpiScale;
+        if (dp > 0.f)
+        {
+            if (size_x.has_value())
+                size_x = std::round(ctx.rootWin->SizeFull.x / dp);
+            if (size_y.has_value())
+                size_y = std::round(ctx.rootWin->SizeFull.y / dp);
+            if (ctx.modified)
+                *ctx.modified = true;
+        }
     }
     if (ctx.beingResized && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
         ctx.beingResized = false;
