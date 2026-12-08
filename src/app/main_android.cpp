@@ -413,13 +413,16 @@ static void MainLoopStep()
         }
     }
 
-    // Clear stuck touch hover position a couple of frames after touch release so
-    // widgets don't stay highlighted forever, without breaking click handling on release.
+    // Clear stuck touch hover position a few frames after touch release so
+    // widgets don't stay highlighted forever, without breaking trickle-queued click/release handling.
     if (!g_Touch.fingerDown && g_Touch.clearHoverFrames > 0)
     {
-        --g_Touch.clearHoverFrames;
-        if (g_Touch.clearHoverFrames == 0)
-            io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+        if (!io.MouseDown[0] && !io.MouseReleased[0] && !ImGui::GetCurrentContext()->InputEventsQueue.Size)
+        {
+            --g_Touch.clearHoverFrames;
+            if (g_Touch.clearHoverFrames == 0)
+                io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+        }
     }
 
     // Handle the back button: close open popups / cancel modes / return to Canvas first, then quit.

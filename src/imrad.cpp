@@ -991,7 +991,8 @@ void GetStyles()
         { "Light", "" },
         { "Dark", "" }
     };
-    for (fs::directory_iterator it(u8path(rootPath + "/style/")); it != fs::directory_iterator(); ++it)
+    std::error_code ec;
+    for (fs::directory_iterator it(u8path(rootPath + "/style/"), ec); !ec && it != fs::directory_iterator(); it.increment(ec))
     {
         if (it->path().extension() != ".ini")
             continue;
@@ -1407,11 +1408,17 @@ void EditConfigurations()
 void OpenSettings()
 {
     std::vector<std::string> fontNames;
-    for (const auto& entry : fs::directory_iterator(u8path(rootPath + "/style/")))
+    std::error_code ec;
+    for (fs::directory_iterator it(u8path(rootPath + "/style/"), ec); !ec && it != fs::directory_iterator(); it.increment(ec))
     {
-        if (entry.is_regular_file() && entry.path().extension() == ".ttf")
-            fontNames.push_back(u8string(entry.path().stem()));
+        if (it->is_regular_file(ec) && !ec && it->path().extension() == ".ttf")
+            fontNames.push_back(u8string(it->path().stem()));
     }
+    auto stripTtf = [](const std::string& s) {
+        if (s.size() >= 4 && s.compare(s.size() - 4, 4, ".ttf") == 0)
+            return s.substr(0, s.size() - 4);
+        return s;
+    };
     std::vector<std::string> fontSizes{
         "12", "14", "15", "16", "17", "18", "19", "20", "21", "22", "24", "26", "28", "32", "36"
     };
@@ -1422,22 +1429,29 @@ void OpenSettings()
     settingsDlg.enlargedTouchZones = enlargedTouchZones;
     settingsDlg.fontNames = std::move(fontNames);
     settingsDlg.fontSizes = std::move(fontSizes);
-    settingsDlg.uiFontName = uiFontName.substr(0, uiFontName.size() - 4);
+    settingsDlg.uiFontName = stripTtf(uiFontName);
     settingsDlg.uiFontSize = std::to_string((int)uiFontSize);
-    settingsDlg.pgFontName = pgFontName.substr(0, pgFontName.size() - 4);
-    settingsDlg.pgbFontName = pgbFontName.substr(0, pgbFontName.size() - 4);
+    settingsDlg.pgFontName = stripTtf(pgFontName);
+    settingsDlg.pgbFontName = stripTtf(pgbFontName);
     settingsDlg.pgFontSize = std::to_string((int)pgFontSize);
-    settingsDlg.designFontName = designFontName.substr(0, designFontName.size() - 4);
+    settingsDlg.designFontName = stripTtf(designFontName);
     settingsDlg.designFontSize = std::to_string((int)designFontSize);
     settingsDlg.OpenPopup([](ImRad::ModalResult)
         {
-            uiFontName = settingsDlg.uiFontName + ".ttf";
-            uiFontSize = std::stof(settingsDlg.uiFontSize);
-            pgFontName = settingsDlg.pgFontName + ".ttf";
-            pgbFontName = settingsDlg.pgbFontName + ".ttf";
-            pgFontSize = std::stof(settingsDlg.pgFontSize);
-            designFontName = settingsDlg.designFontName + ".ttf";
-            designFontSize = std::stof(settingsDlg.designFontSize);
+            if (!settingsDlg.uiFontName.empty())
+                uiFontName = settingsDlg.uiFontName + ".ttf";
+            uiFontSize = (float)std::atof(settingsDlg.uiFontSize.c_str());
+            if (uiFontSize <= 0.f) uiFontSize = 16.f;
+            if (!settingsDlg.pgFontName.empty())
+                pgFontName = settingsDlg.pgFontName + ".ttf";
+            if (!settingsDlg.pgbFontName.empty())
+                pgbFontName = settingsDlg.pgbFontName + ".ttf";
+            pgFontSize = (float)std::atof(settingsDlg.pgFontSize.c_str());
+            if (pgFontSize <= 0.f) pgFontSize = 15.f;
+            if (!settingsDlg.designFontName.empty())
+                designFontName = settingsDlg.designFontName + ".ttf";
+            designFontSize = (float)std::atof(settingsDlg.designFontSize.c_str());
+            if (designFontSize <= 0.f) designFontSize = 15.f;
             uiScaleFactor = std::clamp(settingsDlg.uiScalePercent / 100.f, 0.5f, 2.0f);
             mobileLayout = settingsDlg.mobileLayout;
             enlargedTouchZones = settingsDlg.enlargedTouchZones;
@@ -1457,16 +1471,6 @@ void DockspaceUI()
     if (mobileLayout)
     {
         float navBarH = tbSize;
-        ImGuiWindowFlags bgFlags = ImGuiWindowFlags_NoDocking
-            | ImGuiWindowFlags_NoTitleBar
-            | ImGuiWindowFlags_NoCollapse
-            | ImGuiWindowFlags_NoResize
-            | ImGuiWindowFlags_NoMove
-            | ImGuiWindowFlags_NoBringToFrontOnFocus
-            | ImGuiWindowFlags_NoNavFocus
-            | ImGuiWindowFlags_NoBackground
-            | ImGuiWindowFlags_NoSavedSettings;
-
         ImVec2 workMin = viewport->WorkPos + ImVec2(0, tbSize);
         ImVec2 workSize = viewport->WorkSize - ImVec2(0, tbSize + navBarH);
         workSize.x = std::max(workSize.x, 10.f);
@@ -1475,17 +1479,27 @@ void DockspaceUI()
         ctx.designAreaMin = workMin + ImVec2(0, tabSize);
         ctx.designAreaMax = workMin + workSize;
 
-        ImGui::SetNextWindowPos(workMin);
-        ImGui::SetNextWindowSize(workSize);
-        ImGui::SetNextWindowViewport(viewport->ID);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-        ImGui::Begin("MobileCanvasHost", nullptr, bgFlags);
-        ImGui::PopStyleVar(3);
-
-        if (fileTabs.empty() && mobilePanel == MobilePanel_Canvas)
+        if (mobilePanel == MobilePanel_Canvas && fileTabs.empty())
         {
+            ImGuiWindowFlags bgFlags = ImGuiWindowFlags_NoDocking
+                | ImGuiWindowFlags_NoTitleBar
+                | ImGuiWindowFlags_NoCollapse
+                | ImGuiWindowFlags_NoResize
+                | ImGuiWindowFlags_NoMove
+                | ImGuiWindowFlags_NoBringToFrontOnFocus
+                | ImGuiWindowFlags_NoNavFocus
+                | ImGuiWindowFlags_NoBackground
+                | ImGuiWindowFlags_NoSavedSettings;
+
+            ImGui::SetNextWindowPos(workMin);
+            ImGui::SetNextWindowSize(workSize);
+            ImGui::SetNextWindowViewport(viewport->ID);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+            ImGui::Begin("MobileWelcomeHost", nullptr, bgFlags);
+            ImGui::PopStyleVar(3);
+
             const float dp = ImRad::GetUserData().dpiScale;
             float btnW = std::min(220.f * dp, workSize.x - 32.f * dp);
             float btnH = ImGui::GetFrameHeight() * 1.3f;
@@ -1505,54 +1519,82 @@ void DockspaceUI()
             ImGui::SetCursorScreenPos({ startX, startY + btnH * 2.3f });
             if (ImGui::Button(ICON_FA_FOLDER_OPEN "  Open File", { btnW, btnH }))
                 RequestOpenFile();
+
+            ImGui::End();
         }
-        else if (!fileTabs.empty() && mobilePanel == MobilePanel_Canvas)
+        else if (mobilePanel == MobilePanel_Canvas && !fileTabs.empty())
         {
-            float sp = ImGui::GetStyle().ItemSpacing.x;
-            ImGui::SetCursorScreenPos({
-                ctx.designAreaMin.x + sp,
-                ctx.designAreaMax.y - ImGui::GetFrameHeight() - sp
-                });
-            if (ctx.mode == UIContext::SnapInsert && activeButton != "")
+            // Small auto-sized HUD overlay in the bottom-left corner so it never blocks
+            // touch/mouse hit-testing on TopWindow (which uses NoBringToFrontOnFocus)!
+            const float dp = ImRad::GetUserData().dpiScale;
+            ImVec2 hudPos = {
+                ctx.designAreaMin.x + 8.f * dp,
+                ctx.designAreaMax.y - 8.f * dp
+            };
+            ImGui::SetNextWindowPos(hudPos, ImGuiCond_Always, { 0.f, 1.f });
+            ImGui::SetNextWindowBgAlpha(0.90f);
+            ImGuiWindowFlags hudFlags = ImGuiWindowFlags_NoDocking
+                | ImGuiWindowFlags_NoTitleBar
+                | ImGuiWindowFlags_AlwaysAutoResize
+                | ImGuiWindowFlags_NoSavedSettings
+                | ImGuiWindowFlags_NoFocusOnAppearing
+                | ImGuiWindowFlags_NoNav;
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.f * dp);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 6.f * dp, 4.f * dp });
+            if (ImGui::Begin("##MobileCanvasHud", nullptr, hudFlags))
             {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.55f, 0.95f, 0.92f));
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
-                std::string placeMsg = std::string(ICON_FA_HAND_POINTER " Tap on window to place ") + activeButton + "  (" ICON_FA_XMARK " Cancel)";
-                if (ImGui::Button(placeMsg.c_str()))
+                if (ctx.mode == UIContext::SnapInsert && activeButton != "")
                 {
-                    ctx.mode = UIContext::NormalSelection;
-                    activeButton = "";
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.55f, 0.95f, 0.95f));
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
+                    std::string placeMsg = std::string(ICON_FA_HAND_POINTER " Tap window to place ") + activeButton + "  (" ICON_FA_XMARK ")";
+                    if (ImGui::Button(placeMsg.c_str()))
+                    {
+                        ctx.mode = UIContext::NormalSelection;
+                        activeButton = "";
+                    }
+                    ImGui::PopStyleColor(2);
                 }
-                ImGui::PopStyleColor(2);
-            }
-            else if (ctx.mode == UIContext::SnapMove)
-            {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.55f, 0.95f, 0.92f));
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
-                if (ImGui::Button(ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT " Drag/tap target snap zone  (" ICON_FA_XMARK " Cancel)"))
+                else if (ctx.mode == UIContext::SnapInsert && activeButton == "")
                 {
-                    ctx.mode = UIContext::NormalSelection;
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.55f, 0.95f, 0.95f));
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
+                    if (ImGui::Button(ICON_FA_PASTE " Tap window to paste  (" ICON_FA_XMARK ")"))
+                    {
+                        ctx.mode = UIContext::NormalSelection;
+                    }
+                    ImGui::PopStyleColor(2);
                 }
-                ImGui::PopStyleColor(2);
-            }
-            else
-            {
-                std::string zlabel = "Zoom " + std::to_string((int)std::round(zoomFactor * 100.f)) + "%";
-                if (ImGui::Button(zlabel.c_str()))
+                else if (ctx.mode == UIContext::SnapMove)
                 {
-                    zoomFactor = 1.f;
-                    ctx.designPan = { 0, 0 };
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.55f, 0.95f, 0.95f));
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
+                    if (ImGui::Button(ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT " Tap/drag target zone  (" ICON_FA_XMARK ")"))
+                    {
+                        ctx.mode = UIContext::NormalSelection;
+                    }
+                    ImGui::PopStyleColor(2);
                 }
-                if (ctx.designPan.x != 0.f || ctx.designPan.y != 0.f)
+                else
                 {
-                    ImGui::SameLine();
-                    if (ImGui::Button(ICON_FA_CROSSHAIRS " Center"))
+                    std::string zlabel = "Zoom " + std::to_string((int)std::round(zoomFactor * 100.f)) + "%";
+                    if (ImGui::Button(zlabel.c_str()))
+                    {
+                        zoomFactor = 1.f;
                         ctx.designPan = { 0, 0 };
+                    }
+                    if (ctx.designPan.x != 0.f || ctx.designPan.y != 0.f)
+                    {
+                        ImGui::SameLine();
+                        if (ImGui::Button(ICON_FA_CROSSHAIRS " Center"))
+                            ctx.designPan = { 0, 0 };
+                    }
                 }
             }
+            ImGui::End();
+            ImGui::PopStyleVar(2);
         }
 
-        ImGui::End();
         return;
     }
 
@@ -1674,26 +1716,28 @@ void WidgetsPaletteContent(bool showLabels)
     if (showLabels)
     {
         const float dp = ImRad::GetUserData().dpiScale;
-        const float tileH = std::max(ImGui::GetFrameHeight() * 1.35f, 32.f * dp);
-        const float minTileW = 130.f * dp;
+        const float tileH = std::max(ImGui::GetFrameHeight() * 1.35f, 34.f * dp);
+        const float minTileW = 135.f * dp;
         float sp = ImGui::GetStyle().ItemSpacing.x;
         int cols = std::max(1, (int)((ImGui::GetContentRegionAvail().x + sp) / (minTileW + sp)));
 
+        ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, { 0.0f, 0.5f });
         for (const auto& cat : tbButtons)
         {
             ImGui::SetNextItemOpen(true, ImGuiCond_Appearing);
             if (ImGui::CollapsingHeader(cat.first.c_str()))
             {
-                if (ImGui::BeginTable(("mcat_" + cat.first).c_str(), cols, ImGuiTableFlags_SizingStretchSame))
+                if (ImGui::BeginTable(("mcat_" + cat.first).c_str(), cols, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_BordersInnerV))
                 {
                     for (const auto& tb : cat.second)
                     {
                         ImGui::TableNextColumn();
                         std::string text = tb.name.empty()
-                            ? (std::string(tb.label) + "  Select")
-                            : (std::string(tb.label) + "  " + tb.name);
+                            ? (" " + std::string(tb.label) + "  Select")
+                            : (" " + std::string(tb.label) + "  " + tb.name);
                         bool isSel = (activeButton == tb.name && (tb.name != "" || ctx.mode == UIContext::NormalSelection));
-                        if (ImGui::Selectable(text.c_str(), isSel, 0, { -1, tileH }))
+                        // ImGui::Selectable uses 0.0f (not negative) to fill available column width!
+                        if (ImGui::Selectable(text.c_str(), isSel, 0, { 0.0f, tileH }))
                             NewWidget(tb.name);
                     }
                     ImGui::EndTable();
@@ -1701,6 +1745,7 @@ void WidgetsPaletteContent(bool showLabels)
                 ImGui::Spacing();
             }
         }
+        ImGui::PopStyleVar();
         return;
     }
 
