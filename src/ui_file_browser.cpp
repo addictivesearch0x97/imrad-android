@@ -1,6 +1,7 @@
 #include "ui_file_browser.h"
 #include "platform.h"
 #include "utils.h"
+#include "imrad.h"
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
 #include <IconsFontAwesome6.h>
@@ -161,11 +162,16 @@ void FileBrowser::Draw()
     if (!isOpen)
         return;
 
-    ImGui::SetNextWindowSize({ 520, 620 }, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSizeConstraints({ 320, 320 }, { FLT_MAX, FLT_MAX });
+    const float dp = ImRad::GetUserData().dpiScale;
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImVec2 maxSz = { vp->WorkSize.x - 16 * dp, vp->WorkSize.y - 16 * dp };
+    ImVec2 initSz = { std::min(460.f * dp, maxSz.x), std::min(520.f * dp, maxSz.y) };
+    ImGui::SetNextWindowPos(vp->GetWorkCenter(), ImGuiCond_Appearing, { 0.5f, 0.5f });
+    ImGui::SetNextWindowSize(initSz, ImGuiCond_Appearing);
+    ImGui::SetNextWindowSizeConstraints({ std::min(260.f * dp, maxSz.x), std::min(240.f * dp, maxSz.y) }, maxSz);
     bool open = true;
     std::string title = mode == Mode::Open ? "Open###FileBrowser" : "Save as###FileBrowser";
-    if (!ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoSavedSettings))
+    if (!ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse))
     {
         ImGui::End();
         if (!open)
@@ -194,13 +200,17 @@ void FileBrowser::Draw()
     ImGui::TextDisabled("%s", dir.c_str());
     ImGui::Separator();
 
-    float footer = ImGui::GetFrameHeightWithSpacing() * (mode == Mode::Save ? 2.5f : 1.5f);
+    float footer = ImGui::GetFrameHeightWithSpacing() * (mode == Mode::Save ? 2.8f : 1.7f);
     if (ImGui::BeginChild("browser", { -1, -footer }, ImGuiChildFlags_Borders))
     {
+#ifdef ANDROID
+        ImRad::ScrollWhenDragging(false);
+#endif
+        float rowH = ImGui::GetFrameHeight();
         for (const auto& d : dirs)
         {
             std::string label = std::string(ICON_FA_FOLDER " ") + d;
-            if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick))
+            if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick, { 0, rowH }))
             {
                 dir = u8string(u8path(dir) / u8path(d));
                 Refresh();
@@ -213,10 +223,15 @@ void FileBrowser::Draw()
         {
             bool selected = f == nameBuffer;
             std::string label = std::string(ICON_FA_FILE " ") + f;
-            if (ImGui::Selectable(label.c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick))
+            if (ImGui::Selectable(label.c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick, { 0, rowH }))
             {
+                bool alreadySelected = selected;
                 nameBuffer = f;
-                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)
+#ifdef ANDROID
+                    || (mode == Mode::Open && alreadySelected)
+#endif
+                    )
                 {
                     std::string full = u8string(u8path(dir) / u8path(f));
                     auto clb = callback;
@@ -242,6 +257,8 @@ void FileBrowser::Draw()
         {
             static char buf[128] = "";
             ImGui::InputTextWithHint("##name", "folder name", buf, sizeof(buf));
+            if (ImGui::IsItemActive())
+                ImRad::GetUserData().imeType = ImRad::ImeText;
             if (ImGui::Button("Create") && buf[0])
             {
                 std::error_code ec;
@@ -260,14 +277,16 @@ void FileBrowser::Draw()
         ImGui::SameLine();
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##fname", "file name", &nameBuffer);
+        if (ImGui::IsItemActive())
+            ImRad::GetUserData().imeType = ImRad::ImeText;
     }
 
     if (error != "")
         ImGui::TextColored({ 1, 0.4f, 0.4f, 1 }, "%s", error.c_str());
 
-    float bw = 120;
-    ImGui::SetCursorPosX(ImGui::GetWindowWidth() - bw * 2 - ImGui::GetStyle().ItemSpacing.x
-                         - ImGui::GetStyle().WindowPadding.x);
+    float bw = std::min(100.f * dp, (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f);
+    ImGui::SetCursorPosX(std::max(ImGui::GetStyle().WindowPadding.x,
+        ImGui::GetWindowWidth() - bw * 2 - ImGui::GetStyle().ItemSpacing.x - ImGui::GetStyle().WindowPadding.x));
     if (ImGui::Button("Cancel", { bw, 0 }))
         Close();
     ImGui::SameLine();

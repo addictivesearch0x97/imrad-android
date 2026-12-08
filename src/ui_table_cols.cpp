@@ -38,10 +38,13 @@ void TableCols::Draw()
     const float dp = ImRad::GetUserData().dpiScale;
     ID = ImGui::GetID("###TableCols");
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, { 6*dp, 4*dp });
-    ImGui::SetNextWindowSize({ 500*dp, 400*dp }, ImGuiCond_FirstUseEver); //{ 500*dp, 400*dp }
-    ImGui::SetNextWindowSizeConstraints({ 0, 0 }, { FLT_MAX, FLT_MAX });
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImVec2 maxSz = { vp->WorkSize.x - 12*dp, vp->WorkSize.y - 12*dp };
+    ImGui::SetNextWindowPos(vp->GetWorkCenter(), ImGuiCond_Appearing, { 0.5f, 0.5f });
+    ImGui::SetNextWindowSize({ std::min(500*dp, maxSz.x), std::min(400*dp, maxSz.y) }, ImGuiCond_Appearing);
+    ImGui::SetNextWindowSizeConstraints({ std::min(260*dp, maxSz.x), std::min(220*dp, maxSz.y) }, maxSz);
     bool tmpOpen = true;
-    if (ImGui::BeginPopupModal("Table Columns###TableCols", &tmpOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoNavInputs))
+    if (ImGui::BeginPopupModal("Table Columns###TableCols", &tmpOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoSavedSettings))
     {
         if (ImRad::GetUserData().activeActivity != "")
             ImRad::RenderDimmedBackground(ImRad::GetUserData().WorkRect(), ImRad::GetUserData().dimBgRatio);

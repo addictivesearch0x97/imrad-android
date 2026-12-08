@@ -1034,7 +1034,7 @@ void OpenWindowPopup(const char* str_id, PopupPositionPolicy policy, ImGuiPopupF
         ImRect bb{ ImGui::GetItemRectMin(), ImGui::GetItemRectMax() };
         //popup window may not be shown yet so we can't query actual size ImGui::CalcWindowNextAutoFitSize
         ImVec2 popupSize{ ImGui::GetTextLineHeightWithSpacing() * 3, ImGui::GetTextLineHeightWithSpacing() * 3 };
-        ImRect outer = ImGui::GetCurrentWindow()->Viewport->GetMainRect(); //ImGui::GetPopupAllowedExtentRect
+        ImRect outer = ImGui::GetCurrentWindow()->Viewport->GetWorkRect(); //ImGui::GetPopupAllowedExtentRect
         ImVec2 pos, pivot;
         for (int pvt = 0; pvt < 4; ++pvt)
         {

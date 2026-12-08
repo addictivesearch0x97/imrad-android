@@ -53,9 +53,10 @@ void NewFieldPopup::Draw()
     ID = ImGui::GetID("###NewFieldPopup");
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 10*dp, 10*dp });
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, { 8*dp, 8*dp });
-    ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, { 0.5f, 0.5f });
-    ImGui::SetNextWindowSizeConstraints({ 320*dp, 80*dp }, { FLT_MAX, FLT_MAX });
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImVec2 maxSz = { vp->WorkSize.x - 12*dp, vp->WorkSize.y - 12*dp };
+    ImGui::SetNextWindowPos(vp->GetWorkCenter(), ImGuiCond_Appearing, { 0.5f, 0.5f });
+    ImGui::SetNextWindowSizeConstraints({ std::min(320*dp, maxSz.x), 80*dp }, maxSz);
     bool tmp = true;
     if (ImGui::BeginPopupModal(title.c_str(), &tmp, ImGuiWindowFlags_AlwaysAutoResize))
     {

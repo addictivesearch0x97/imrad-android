@@ -86,12 +86,17 @@ void ClassWizard::Draw()
     const float BWIDTH = 150;
     bool doRenameField = false;
     /// @begin TopWindow
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 12, 12 });
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, { 12, 5 });
-    ImGui::SetNextWindowSize({ 800, 600 });
+    const float dp = ImRad::GetUserData().dpiScale;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 10*dp, 10*dp });
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, { 8*dp, 5*dp });
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImVec2 maxSz = { vp->WorkSize.x - 12*dp, vp->WorkSize.y - 12*dp };
+    ImGui::SetNextWindowPos(vp->GetWorkCenter(), ImGuiCond_Appearing, { 0.5f, 0.5f });
+    ImGui::SetNextWindowSize({ std::min(720*dp, maxSz.x), std::min(540*dp, maxSz.y) }, ImGuiCond_Appearing);
+    ImGui::SetNextWindowSizeConstraints({ std::min(280*dp, maxSz.x), std::min(240*dp, maxSz.y) }, maxSz);
     ID = ImGui::GetID("Class Wizard");
     bool tmpOpen = true;
-    if (ImGui::BeginPopupModal("Class Wizard", &tmpOpen, ImGuiWindowFlags_None))
+    if (ImGui::BeginPopupModal("Class Wizard", &tmpOpen, ImGuiWindowFlags_NoSavedSettings))
     {
         if (requestClose)
             ImGui::CloseCurrentPopup();

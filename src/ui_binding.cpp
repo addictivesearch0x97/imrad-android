@@ -35,10 +35,13 @@ void BindingDlg::Draw()
     ID = ImGui::GetID("###BindingDlg");
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 8*dp, 8*dp });
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, { 5*dp, 5*dp });
-    ImGui::SetNextWindowSize({ 450*dp, 350*dp }, ImGuiCond_FirstUseEver); //{ 450*dp, 350*dp }
-    ImGui::SetNextWindowSizeConstraints({ 0, 0 }, { FLT_MAX, FLT_MAX });
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImVec2 maxSz = { vp->WorkSize.x - 12*dp, vp->WorkSize.y - 12*dp };
+    ImGui::SetNextWindowPos(vp->GetWorkCenter(), ImGuiCond_Appearing, { 0.5f, 0.5f });
+    ImGui::SetNextWindowSize({ std::min(450*dp, maxSz.x), std::min(350*dp, maxSz.y) }, ImGuiCond_Appearing);
+    ImGui::SetNextWindowSizeConstraints({ std::min(260*dp, maxSz.x), std::min(220*dp, maxSz.y) }, maxSz);
     bool tmpOpen = true;
-    if (ImGui::BeginPopupModal("Binding###BindingDlg", &tmpOpen, ImGuiWindowFlags_NoCollapse))
+    if (ImGui::BeginPopupModal("Binding###BindingDlg", &tmpOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings))
     {
         if (ImRad::GetUserData().activeActivity != "")
             ImRad::RenderDimmedBackground(ImRad::GetUserData().WorkRect(), ImRad::GetUserData().dimBgRatio);

@@ -24,6 +24,7 @@ struct UIContext
     std::vector<UINode*> selected;
     CppGen* codeGen = nullptr;
     ImVec2 designAreaMin, designAreaMax; //ImRect is internal?
+    ImVec2 designPan{ 0, 0 };
     std::string workingDir;
     enum Color { Hovered, Selected, DrawArgs, Snap1, Snap2, Snap3, Snap4, Snap5, COUNT };
     std::array<ImU32, Color::COUNT> colors;
