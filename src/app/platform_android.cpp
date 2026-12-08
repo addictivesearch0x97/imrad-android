@@ -389,8 +389,64 @@ void InitStylesWatcher(std::function<void()>)
     // Android; nothing to watch.
 }
 
+std::string GetAndroidClipboardText()
+{
+    return CallJavaStringMethod("getClipboardText");
+}
+
+void SetAndroidClipboardText(const std::string& text)
+{
+    if (!g_App || !g_App->activity)
+        return;
+    JNIEnv* env = nullptr;
+    JavaVM* vm = g_App->activity->vm;
+    bool attached = false;
+    if (vm->GetEnv((void**)&env, JNI_VERSION_1_6) != JNI_OK)
+    {
+        if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK)
+            return;
+        attached = true;
+    }
+    jclass clazz = env->GetObjectClass(g_App->activity->clazz);
+    if (clazz)
+    {
+        jmethodID method = env->GetMethodID(clazz, "setClipboardText", "(Ljava/lang/String;)V");
+        if (method)
+        {
+            jstring jtext = env->NewStringUTF(text.c_str());
+            env->CallVoidMethod(g_App->activity->clazz, method, jtext);
+            env->DeleteLocalRef(jtext);
+        }
+        env->DeleteLocalRef(clazz);
+    }
+    if (attached)
+        vm->DetachCurrentThread();
+}
+
 bool OpenInShell(const std::string& path)
 {
+    // On Android, local files/directories cannot be passed as raw paths to
+    // Intent.ACTION_VIEW without FileProvider (causes FileUriExposedException or
+    // "No app to open"). Open local text/code/style files in the built-in ImRAD
+    // editor instead, and only forward http(s):// or mailto: URIs to Android!
+    if (path.rfind("http://", 0) != 0 &&
+        path.rfind("https://", 0) != 0 &&
+        path.rfind("mailto:", 0) != 0)
+    {
+        std::error_code ec;
+        fs::path p = u8path(path);
+        if (fs::is_regular_file(p, ec))
+        {
+            OpenBuiltInTextViewer(u8string(p.filename()), path, "", true);
+            return true;
+        }
+        if (fs::is_directory(p, ec))
+        {
+            SetAndroidClipboardText(path);
+            return true;
+        }
+    }
+
     if (!g_App || !g_App->activity)
         return false;
 

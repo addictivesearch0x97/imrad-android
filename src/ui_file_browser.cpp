@@ -33,15 +33,29 @@ void FileBrowser::Open(Kind k, Mode m, const std::string& defaultName,
     mode = m;
     callback = std::move(clb);
     nameBuffer = defaultName;
+    confirmOverwrite = false;
+    pendingOverwritePath.clear();
     error.clear();
     if (dir.empty() || dir.rfind("/data/", 0) == 0)
         dir = GetUserPath();
     // Opening an image from a project should start next to that project.
     if (mode == Mode::Open && !defaultName.empty())
     {
-        std::string d = u8string(u8path(defaultName).parent_path());
-        if (!d.empty() && fs::exists(u8path(d)))
-            dir = d;
+        fs::path dp = u8path(defaultName);
+        if (fs::is_directory(dp))
+        {
+            dir = u8string(dp);
+            nameBuffer.clear();
+        }
+        else
+        {
+            std::string d = u8string(dp.parent_path());
+            if (!d.empty() && fs::exists(u8path(d)))
+            {
+                dir = d;
+                nameBuffer = u8string(dp.filename());
+            }
+        }
     }
     Refresh();
     isOpen = true;
@@ -50,6 +64,8 @@ void FileBrowser::Open(Kind k, Mode m, const std::string& defaultName,
 void FileBrowser::Close()
 {
     isOpen = false;
+    confirmOverwrite = false;
+    pendingOverwritePath.clear();
     callback = nullptr;
     error.clear();
 }
@@ -144,9 +160,11 @@ void FileBrowser::Confirm()
         error = "File does not exist";
         return;
     }
-    if (mode == Mode::Save && fs::exists(p))
+    if (mode == Mode::Save && fs::exists(p) && !confirmOverwrite)
     {
-        error = "File already exists, choose another name";
+        pendingOverwritePath = u8string(p);
+        confirmOverwrite = true;
+        error.clear();
         return;
     }
 
@@ -311,9 +329,37 @@ void FileBrowser::Draw()
         }
         ImGui::SameLine();
         ImGui::SetNextItemWidth(-1);
-        ImGui::InputTextWithHint("##fname", "file name", &nameBuffer);
+        if (ImGui::InputTextWithHint("##fname", "file name", &nameBuffer))
+        {
+            confirmOverwrite = false;
+            pendingOverwritePath.clear();
+        }
         if (ImGui::IsItemActive())
             ImRad::GetUserData().imeType = ImRad::ImeText;
+    }
+
+    if (confirmOverwrite)
+    {
+        ImGui::TextColored({ 0.95f, 0.70f, 0.20f, 1.f }, "File '%s' already exists. Overwrite?",
+            u8string(u8path(pendingOverwritePath).filename()).c_str());
+        if (ImGui::Button("Yes, Overwrite"))
+        {
+            std::string result = pendingOverwritePath;
+            auto clb = callback;
+            Close();
+            if (clb)
+                clb(result);
+            ImGui::End();
+            return;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("No"))
+        {
+            confirmOverwrite = false;
+            pendingOverwritePath.clear();
+        }
+        ImGui::End();
+        return;
     }
 
     if (error != "")

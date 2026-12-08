@@ -593,6 +593,8 @@ enum {
 void CloseFile(int flags = CLOSE_ACTIVE);
 bool SaveFile(int flags = 0);
 bool SaveFileAs(int flags = 0);
+bool SaveFileAsRequest(int flags = 0);
+void GetStyles();
 
 void DoCloseFile(int flags)
 {
@@ -707,9 +709,16 @@ bool SaveFileAs(int flags)
 
 bool SaveFileAsRequest(int flags)
 {
+    int targetTab = activeTab;
     // Android: ask through the built-in browser, then continue asynchronously.
     fileBrowser.Open(FileBrowser::Kind::Header, FileBrowser::Mode::Save, "",
-        [flags](const std::string& path) { SaveFileAsAt(path, flags); });
+        [targetTab, flags](const std::string& path) {
+            if (targetTab >= 0 && targetTab < (int)fileTabs.size())
+            {
+                activeTab = targetTab;
+                SaveFileAsAt(path, flags);
+            }
+        });
     return true;
 }
 
@@ -787,12 +796,142 @@ bool SaveFile(int flags)
 void SaveAll()
 {
     int tmp = activeTab;
-    for (activeTab = 0; activeTab < fileTabs.size(); ++activeTab)
+    for (activeTab = 0; activeTab < (int)fileTabs.size(); ++activeTab)
     {
+        if (!HasNativeFileDialogs() && fileTabs[activeTab].fname == "")
+        {
+            // Save named tabs first; prompt asynchronously for the first untitled tab.
+            SaveFileAsRequest(0);
+            break;
+        }
         if (!SaveFile())
             break;
     }
     activeTab = tmp;
+}
+
+struct BuiltInTextViewerState
+{
+    bool isOpen = false;
+    bool editable = false;
+    bool modified = false;
+    std::string title;
+    std::string filePath;
+    std::string content;
+    std::string statusMsg;
+    std::function<void()> onSaved;
+};
+static BuiltInTextViewerState builtInViewer;
+
+#ifdef ANDROID
+void OpenBuiltInTextViewer(const std::string& title, const std::string& filePath,
+                           const std::string& initialContent,
+                           bool editable,
+                           std::function<void()> onSaved)
+{
+    builtInViewer.title = title;
+    builtInViewer.filePath = filePath;
+    builtInViewer.editable = editable;
+    builtInViewer.modified = false;
+    builtInViewer.statusMsg.clear();
+    builtInViewer.onSaved = std::move(onSaved);
+    if (!filePath.empty())
+    {
+        std::ifstream fin(u8path(filePath), std::ios::binary);
+        if (fin)
+        {
+            std::ostringstream ss;
+            ss << fin.rdbuf();
+            builtInViewer.content = ss.str();
+        }
+        else
+        {
+            builtInViewer.content = initialContent;
+            builtInViewer.statusMsg = "Cannot read file: " + filePath;
+        }
+    }
+    else
+    {
+        builtInViewer.content = initialContent;
+    }
+    builtInViewer.isOpen = true;
+}
+#endif
+
+void DrawBuiltInTextViewer()
+{
+    if (!builtInViewer.isOpen)
+        return;
+
+    const float dp = ImRad::GetUserData().dpiScale;
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImVec2 maxSz = { vp->WorkSize.x - 12 * dp, vp->WorkSize.y - 12 * dp };
+    ImVec2 initSz = { std::min(680.f * dp, maxSz.x), std::min(560.f * dp, maxSz.y) };
+    ImGui::SetNextWindowPos(vp->GetWorkCenter(), ImGuiCond_Appearing, { 0.5f, 0.5f });
+    ImGui::SetNextWindowSize(initSz, ImGuiCond_Appearing);
+    ImGui::SetNextWindowSizeConstraints({ std::min(280.f * dp, maxSz.x), std::min(220.f * dp, maxSz.y) }, maxSz);
+
+    bool open = true;
+    std::string winTitle = builtInViewer.title + (builtInViewer.modified ? " *###BuiltInViewer" : "###BuiltInViewer");
+    if (ImGui::Begin(winTitle.c_str(), &open, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse))
+    {
+        if (ImGui::Button(ICON_FA_COPY " Copy All"))
+        {
+            ImGui::SetClipboardText(builtInViewer.content.c_str());
+            builtInViewer.statusMsg = "Copied to Android clipboard!";
+        }
+        if (builtInViewer.editable && !builtInViewer.filePath.empty())
+        {
+            ImGui::SameLine();
+            if (ImGui::Button(ICON_FA_FLOPPY_DISK " Save"))
+            {
+                std::ofstream fout(u8path(builtInViewer.filePath), std::ios::binary | std::ios::trunc);
+                if (fout)
+                {
+                    fout.write(builtInViewer.content.data(), (std::streamsize)builtInViewer.content.size());
+                    builtInViewer.modified = false;
+                    builtInViewer.statusMsg = "Saved!";
+                    if (builtInViewer.onSaved)
+                        builtInViewer.onSaved();
+                    // If a style .ini was edited, refresh styles immediately
+                    if (u8path(builtInViewer.filePath).extension() == ".ini")
+                    {
+                        GetStyles();
+                        reloadStyle = true;
+                    }
+                    // If an open header/cpp file was edited externally, reload
+                    ReloadFile();
+                }
+                else
+                {
+                    builtInViewer.statusMsg = "Failed to write " + builtInViewer.filePath;
+                }
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(ICON_FA_XMARK " Close"))
+            open = false;
+
+        if (!builtInViewer.filePath.empty())
+            ImGui::TextDisabled("%s", builtInViewer.filePath.c_str());
+        if (!builtInViewer.statusMsg.empty())
+            ImGui::TextColored({ 0.25f, 0.70f, 0.30f, 1.f }, "%s", builtInViewer.statusMsg.c_str());
+
+        ImGuiInputTextFlags flags = ImGuiInputTextFlags_AllowTabInput;
+        if (!builtInViewer.editable)
+            flags |= ImGuiInputTextFlags_ReadOnly;
+        if (ImGui::InputTextMultiline("##builtinCodeText", &builtInViewer.content, { -1.f, -1.f }, flags))
+        {
+            builtInViewer.modified = true;
+            builtInViewer.statusMsg.clear();
+        }
+        if (ImGui::IsItemActive())
+            ImRad::GetUserData().imeType = ImRad::ImeText;
+    }
+    ImGui::End();
+
+    if (!open)
+        builtInViewer.isOpen = false;
 }
 
 void ShowCode()
@@ -813,10 +952,7 @@ void ShowCode()
         for (const std::string& e : ctx.errors)
             fout << "// " << e << "\n";
     }
-    errorBox.title = "Code Preview";
-    errorBox.message = "Generated ImGui C++ code:";
-    errorBox.error = fout.str();
-    errorBox.OpenPopup();
+    OpenBuiltInTextViewer("Code Preview (Draw)", "", fout.str(), false);
 #else
     fs::path path = fs::temp_directory_path() / "imrad-preview.cpp";
     std::ofstream fout(path);
@@ -1543,25 +1679,52 @@ void DockspaceUI()
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 6.f * dp, 4.f * dp });
             if (ImGui::Begin("##MobileCanvasHud", nullptr, hudFlags))
             {
-                if (ctx.mode == UIContext::SnapInsert && activeButton != "")
+                if ((ctx.mode == UIContext::SnapInsert || ctx.mode == UIContext::PickPoint) && activeButton != "")
                 {
                     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.55f, 0.95f, 0.95f));
                     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
-                    std::string placeMsg = std::string(ICON_FA_HAND_POINTER " Tap window to place ") + activeButton + "  (" ICON_FA_XMARK ")";
+                    std::string placeMsg = std::string(ICON_FA_HAND_POINTER " Tap to place ") + activeButton + "  (" ICON_FA_XMARK ")";
                     if (ImGui::Button(placeMsg.c_str()))
                     {
                         ctx.mode = UIContext::NormalSelection;
+                        ctx.touchFreePos = false;
                         activeButton = "";
                     }
                     ImGui::PopStyleColor(2);
+                    if (newNode && (newNode->Behavior() & UINode::SnapSides))
+                    {
+                        ImGui::SameLine();
+                        ImGui::PushStyleColor(ImGuiCol_Button,
+                            ctx.touchFreePos ? ImVec4(0.88f, 0.45f, 0.12f, 0.95f) : ImGui::GetStyleColorVec4(ImGuiCol_Button));
+                        ImGui::PushStyleColor(ImGuiCol_Text,
+                            ctx.touchFreePos ? ImVec4(1, 1, 1, 1) : ImGui::GetStyleColorVec4(ImGuiCol_Text));
+                        if (ImGui::Button(ICON_FA_UP_DOWN_LEFT_RIGHT " Free Pos"))
+                        {
+                            ctx.touchFreePos = !ctx.touchFreePos;
+                            ctx.mode = ctx.touchFreePos ? UIContext::PickPoint : UIContext::SnapInsert;
+                        }
+                        ImGui::PopStyleColor(2);
+                    }
                 }
-                else if (ctx.mode == UIContext::SnapInsert && activeButton == "")
+                else if ((ctx.mode == UIContext::SnapInsert || ctx.mode == UIContext::PickPoint) && activeButton == "")
                 {
                     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.55f, 0.95f, 0.95f));
                     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
-                    if (ImGui::Button(ICON_FA_PASTE " Tap window to paste  (" ICON_FA_XMARK ")"))
+                    if (ImGui::Button(ICON_FA_PASTE " Tap to paste  (" ICON_FA_XMARK ")"))
                     {
                         ctx.mode = UIContext::NormalSelection;
+                        ctx.touchFreePos = false;
+                    }
+                    ImGui::PopStyleColor(2);
+                    ImGui::SameLine();
+                    ImGui::PushStyleColor(ImGuiCol_Button,
+                        ctx.touchFreePos ? ImVec4(0.88f, 0.45f, 0.12f, 0.95f) : ImGui::GetStyleColorVec4(ImGuiCol_Button));
+                    ImGui::PushStyleColor(ImGuiCol_Text,
+                        ctx.touchFreePos ? ImVec4(1, 1, 1, 1) : ImGui::GetStyleColorVec4(ImGuiCol_Text));
+                    if (ImGui::Button(ICON_FA_UP_DOWN_LEFT_RIGHT " Free Pos"))
+                    {
+                        ctx.touchFreePos = !ctx.touchFreePos;
+                        ctx.mode = ctx.touchFreePos ? UIContext::PickPoint : UIContext::SnapInsert;
                     }
                     ImGui::PopStyleColor(2);
                 }
@@ -1589,6 +1752,14 @@ void DockspaceUI()
                         if (ImGui::Button(ICON_FA_CROSSHAIRS " Center"))
                             ctx.designPan = { 0, 0 };
                     }
+                    ImGui::SameLine();
+                    ImGui::PushStyleColor(ImGuiCol_Button,
+                        ctx.touchMultiSelect ? ImVec4(0.20f, 0.55f, 0.95f, 0.95f) : ImGui::GetStyleColorVec4(ImGuiCol_Button));
+                    ImGui::PushStyleColor(ImGuiCol_Text,
+                        ctx.touchMultiSelect ? ImVec4(1, 1, 1, 1) : ImGui::GetStyleColorVec4(ImGuiCol_Text));
+                    if (ImGui::Button(ICON_FA_OBJECT_UNGROUP " Multi"))
+                        ctx.touchMultiSelect = !ctx.touchMultiSelect;
+                    ImGui::PopStyleColor(2);
                 }
             }
             ImGui::End();
@@ -1847,7 +2018,12 @@ void ToolbarUI()
     if (ImGui::BeginPopup("SaveMenu"))
     {
         if (ImGui::MenuItem("Save As..."))
-            SaveFileAs();
+        {
+            if (HasNativeFileDialogs())
+                SaveFileAs();
+            else
+                SaveFileAsRequest();
+        }
         if (ImGui::MenuItem("Save All", "\tCtrl+Shift+S"))
             SaveAll();
         ImGui::EndPopup();
@@ -2545,6 +2721,8 @@ void PopupUI()
 {
     fileBrowser.Draw();
 
+    DrawBuiltInTextViewer();
+
     newFieldPopup.Draw();
 
     tableCols.Draw();
@@ -3139,9 +3317,10 @@ void Work()
         if (ImGui::IsKeyPressed(ImGuiKey_Escape))
         {
             ctx.mode = UIContext::NormalSelection;
+            ctx.touchFreePos = false;
             activeButton = "";
         }
-        else if (!ImGui::GetIO().KeyCtrl)
+        else if (!ImGui::GetIO().KeyCtrl && !ctx.touchFreePos)
         {
             ctx.mode = UIContext::SnapInsert;
         }
@@ -3175,6 +3354,7 @@ void Work()
             ctx.selected = { newNode.get() };
             ctx.snapParent->children.push_back(std::move(newNode));
             ctx.mode = UIContext::NormalSelection;
+            ctx.touchFreePos = false;
 
             if (activeButton == "") {
                 //push pasted widget copy to clipboard (vars may change)
@@ -3191,11 +3371,12 @@ void Work()
         if (ImGui::IsKeyPressed(ImGuiKey_Escape))
         {
             ctx.mode = UIContext::NormalSelection;
+            ctx.touchFreePos = false;
             activeButton = "";
         }
         else if (ctx.mode == UIContext::SnapInsert && //todo: SnapMove
-            ImGui::GetIO().KeyCtrl &&
-            (activeButton == "" || (newNode->Behavior() & UINode::SnapSides)))
+            (ImGui::GetIO().KeyCtrl || ctx.touchFreePos) &&
+            (activeButton == "" || (newNode && (newNode->Behavior() & UINode::SnapSides))))
         {
             ctx.mode = UIContext::PickPoint;
         }
@@ -3672,6 +3853,8 @@ void EditorLoadStyle()
     LoadStyle();
 }
 
+void DrawMobileKeyboardBar();
+
 void EditorFrame(bool focused)
 {
     static bool lastVisible = true;
@@ -3692,6 +3875,7 @@ void EditorFrame(bool focused)
     PopupUI();
     Work();
     Draw(); //last
+    DrawMobileKeyboardBar();
 
     // Ensure any active ImGui text input opens the Android soft keyboard even if
     // the widget didn't explicitly assign ImRad::GetUserData().imeType.
@@ -3699,7 +3883,106 @@ void EditorFrame(bool focused)
         ImRad::GetUserData().imeType = ImRad::ImeText;
 }
 
-// Returns true while the editor still has work to do. When it returns false
+void DrawMobileKeyboardBar()
+{
+#ifdef ANDROID
+    ImGuiContext* g = ImGui::GetCurrentContext();
+    ImGuiIO& io = ImGui::GetIO();
+    static ImGuiID lastTextInputId = 0;
+    static ImGuiWindow* lastTextInputWin = nullptr;
+    static bool showBar = false;
+
+    if (io.WantTextInput && g->ActiveId != 0 && g->ActiveIdWindow)
+    {
+        lastTextInputId = g->ActiveId;
+        lastTextInputWin = g->ActiveIdWindow;
+        showBar = true;
+    }
+    else if (ImRad::GetUserData().kbdHeight <= 0 && !io.WantTextInput)
+    {
+        showBar = false;
+    }
+
+    if (!showBar)
+        return;
+
+    const float dp = ImRad::GetUserData().dpiScale;
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImVec2 barPos = {
+        vp->WorkPos.x + vp->WorkSize.x * 0.5f,
+        vp->WorkPos.y + vp->WorkSize.y - 4.f * dp
+    };
+    ImGui::SetNextWindowPos(barPos, ImGuiCond_Always, { 0.5f, 1.f });
+    ImGui::SetNextWindowBgAlpha(0.95f);
+    ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoDocking
+        | ImGuiWindowFlags_NoTitleBar
+        | ImGuiWindowFlags_AlwaysAutoResize
+        | ImGuiWindowFlags_NoSavedSettings
+        | ImGuiWindowFlags_NoFocusOnAppearing
+        | ImGuiWindowFlags_NoNav;
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.f * dp);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 6.f * dp, 4.f * dp });
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+
+    if (ImGui::Begin("##MobileKbdBar", nullptr, kFlags))
+    {
+        auto restoreInputFocus = [&]() {
+            if (lastTextInputId != 0 && lastTextInputWin != nullptr)
+            {
+                ImGui::FocusWindow(lastTextInputWin);
+                ImGui::SetFocusID(lastTextInputId, lastTextInputWin);
+                ImGui::SetActiveID(lastTextInputId, lastTextInputWin);
+                g->NavNextActivateFlags |= ImGuiActivateFlags_TryToPreserveState;
+                g->NavActivateFlags |= ImGuiActivateFlags_TryToPreserveState;
+                ImGui::ActivateItemByID(lastTextInputId);
+                ImRad::GetUserData().imeType = ImRad::ImeText;
+            }
+        };
+
+        auto sendChord = [&](bool ctrl, ImGuiKey key) {
+            restoreInputFocus();
+            if (ctrl)
+                io.AddKeyEvent(ImGuiMod_Ctrl, true);
+            io.AddKeyEvent(key, true);
+            io.AddKeyEvent(key, false);
+            if (ctrl)
+                io.AddKeyEvent(ImGuiMod_Ctrl, false);
+        };
+
+        if (ImGui::Button(ICON_FA_PASTE " Paste"))
+            sendChord(true, ImGuiKey_V);
+        ImGui::SameLine();
+        if (ImGui::Button(ICON_FA_COPY " Copy"))
+            sendChord(true, ImGuiKey_C);
+        ImGui::SameLine();
+        if (ImGui::Button("Sel All"))
+            sendChord(true, ImGuiKey_A);
+        ImGui::SameLine();
+        if (ImGui::Button(ICON_FA_ROTATE_LEFT))
+            sendChord(true, ImGuiKey_Z);
+        ImGui::SameLine();
+        if (ImGui::Button(ICON_FA_CARET_LEFT))
+            sendChord(false, ImGuiKey_LeftArrow);
+        ImGui::SameLine();
+        if (ImGui::Button(ICON_FA_CARET_RIGHT))
+            sendChord(false, ImGuiKey_RightArrow);
+        ImGui::SameLine();
+        if (ImGui::Button(ICON_FA_KEYBOARD " " ICON_FA_CHEVRON_DOWN))
+        {
+            lastTextInputId = 0;
+            lastTextInputWin = nullptr;
+            showBar = false;
+            ImGui::ClearActiveID();
+            ImRad::GetUserData().imeType = ImRad::ImeNone;
+        }
+    }
+    ImGui::End();
+
+    ImGui::PopItemFlag();
+    ImGui::PopStyleVar(2);
+#endif
+}
 // the front end should save the ini state and shut down.
 bool EditorWantsShutdown()
 {
@@ -3742,6 +4025,11 @@ bool EditorHandleBack()
     if (!g)
         return false;
 
+    if (builtInViewer.isOpen)
+    {
+        builtInViewer.isOpen = false;
+        return true;
+    }
     if (fileBrowser.IsOpen())
     {
         fileBrowser.Close();

@@ -43,6 +43,8 @@ struct UIContext
     std::vector<UINode*> allRoots;
     bool showUntranslated = false;
     bool exportPreview = false;
+    bool touchMultiSelect = false;
+    bool touchFreePos = false;
 
     //snap result
     UINode* snapParent = nullptr;

@@ -266,7 +266,7 @@ void TopWindow::Draw(UIContext& ctx)
         (!ImGui::GetTopMostAndVisiblePopupModal() && !ImGui::IsAnyItemHovered() && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow))
         ))
     {
-        if (ImGui::IsKeyDown(ImGuiKey_LeftCtrl) || ImGui::IsKeyDown(ImGuiKey_RightCtrl))
+        if (ctx.touchMultiSelect || ImGui::IsKeyDown(ImGuiKey_LeftCtrl) || ImGui::IsKeyDown(ImGuiKey_RightCtrl))
             ; //don't participate in group selection
         else
             ctx.selected = { this };
@@ -282,7 +282,7 @@ void TopWindow::Draw(UIContext& ctx)
             auto sel = FindInRect({ a, b });
             stx::erase(sel, this);
             if (sel.size()) {
-                if (ImGui::IsKeyDown(ImGuiKey_LeftCtrl) || ImGui::IsKeyDown(ImGuiKey_RightCtrl)) {
+                if (ctx.touchMultiSelect || ImGui::IsKeyDown(ImGuiKey_LeftCtrl) || ImGui::IsKeyDown(ImGuiKey_RightCtrl)) {
                     for (auto s : sel)
                         if (!stx::count(ctx.selected, s))
                             ctx.selected.push_back(s);

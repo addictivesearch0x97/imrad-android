@@ -52,10 +52,12 @@ private:
     void Confirm();
 
     bool isOpen = false;
+    bool confirmOverwrite = false;
     Kind kind = Kind::Header;
     Mode mode = Mode::Open;
     std::string dir;
     std::string nameBuffer;
+    std::string pendingOverwritePath;
     std::string error;
     std::vector<std::string> dirs;
     std::vector<std::string> files;

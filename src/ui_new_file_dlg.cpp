@@ -282,8 +282,12 @@ void NewFileDlg::Category_Change()
         } wc;
 
 #ifdef ANDROID
-        // The GitHub template browser needs HTTPS (OpenSSL) which is not
-        // shipped on Android; the local templates are still available.
+        items = {
+            { "Dear ImGui Examples (GitHub)", "Web", "https://github.com/ocornut/imgui/tree/master/examples", 0 },
+            { "example_android_opengl3", "Android", "https://github.com/ocornut/imgui/tree/master/examples/example_android_opengl3", 1 },
+            { "example_glfw_opengl3", "Desktop", "https://github.com/ocornut/imgui/tree/master/examples/example_glfw_opengl3", 2 },
+            { "example_sdl3_opengl3", "Desktop", "https://github.com/ocornut/imgui/tree/master/examples/example_sdl3_opengl3", 3 }
+        };
         return;
 #else
         try {
